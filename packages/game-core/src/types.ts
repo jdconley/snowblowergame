@@ -25,4 +25,5 @@ export type MatchState = {
   players: PlayerStore;
   round: RoundStore;
   snow: import("./stores/snow-field-store").SnowFieldStore;
+  zones: import("./stores/zone-store").ZoneStore;
 };

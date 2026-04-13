@@ -1,4 +1,5 @@
 import { stepSnow } from "../systems/snow-system";
+import { stepZones } from "../systems/zone-system";
 import type { MatchState } from "../types";
 
 export function stepMatch(state: MatchState, dtMs: number): void {
@@ -20,5 +21,6 @@ export function stepMatch(state: MatchState, dtMs: number): void {
   }
 
   stepSnow(state);
+  stepZones(state);
   state.tick += 1;
 }
