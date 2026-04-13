@@ -1,0 +1,13 @@
+{
+  "name": "@snowblower/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "echo build web",
+    "dev": "echo dev web",
+    "lint": "eslint src --ext .ts,.tsx",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@snowblower/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "echo lint e2e",
+    "test": "echo test e2e",
+    "typecheck": "echo typecheck e2e"
+  }
+}
