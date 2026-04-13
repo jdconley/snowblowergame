@@ -1,5 +1,6 @@
 import { createPlayerStore } from "../stores/player-store";
 import { createRoundStore } from "../stores/round-store";
+import { createSnowFieldStore } from "../stores/snow-field-store";
 import type { MatchState } from "../types";
 
 export function createMatchState(): MatchState {
@@ -8,6 +9,7 @@ export function createMatchState(): MatchState {
     nowMs: 0,
     inputQueue: [],
     players: createPlayerStore(),
-    round: createRoundStore()
+    round: createRoundStore(),
+    snow: createSnowFieldStore(16, 16, 4)
   };
 }

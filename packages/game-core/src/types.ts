@@ -24,4 +24,5 @@ export type MatchState = {
   inputQueue: InputCommand[];
   players: PlayerStore;
   round: RoundStore;
+  snow: import("./stores/snow-field-store").SnowFieldStore;
 };
