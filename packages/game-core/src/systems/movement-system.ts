@@ -2,7 +2,6 @@ import {
   CHUTE_ANGLES,
   DEPTH_SPEED_MULTIPLIER,
   TIER_STATS,
-  TURN_STEP,
 } from "../constants";
 import type { MatchState } from "../types";
 

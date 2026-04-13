@@ -22,8 +22,6 @@ export function stepPvp(state: MatchState): void {
   detectFreshSnowHits(state);
 
   for (let i = 0; i < state.players.ids.length; i += 1) {
-    const playerId = state.players.ids[i];
-
     // Shield protection — skip PvP processing
     if (state.combat.shieldTicks[i] > 0) {
       state.combat.shieldTicks[i] -= 1;

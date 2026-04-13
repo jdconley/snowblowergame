@@ -1,5 +1,4 @@
-import { DEPTH_SPEED_MULTIPLIER, XP_PER_BONFIRE_MELT } from "../constants";
-import { getBonfireAtCell } from "../stores/bonfire-store";
+import { XP_PER_BONFIRE_MELT } from "../constants";
 import { getChunkId } from "../stores/snow-field-store";
 import type { MatchState } from "../types";
 

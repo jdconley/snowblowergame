@@ -1,7 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { createMatchState, stepMatch } from "../index";
+import { createMatchState, stepMatch, stepZones } from "../index";
 
 describe("zone completion", () => {
+  it("does not double-count zone contributions when the same dirty chunk is rescanned", () => {
+    const state = createMatchState();
+    state.zones.x[0] = 0;
+    state.zones.y[0] = 0;
+    state.zones.w[0] = 2;
+    state.zones.h[0] = 2;
+    state.zones.totalCells[0] = 4;
+    state.zones.remainingCells[0] = 4;
+
+    state.snow.ownerPlayerId[0] = 1;
+    state.snow.dirtyChunkIds.add(0);
+
+    stepZones(state);
+    expect(state.zones.contributions[0].get(1)).toBe(1);
+
+    state.snow.dirtyChunkIds.clear();
+    state.snow.dirtyChunkIds.add(0);
+    stepZones(state);
+
+    expect(state.zones.contributions[0].get(1)).toBe(1);
+  });
+
   it("reveals a hidden zone when a player clears snow inside it", () => {
     const state = createMatchState();
     // Place player inside zone 0's bounds
@@ -110,5 +132,22 @@ describe("zone completion", () => {
     expect(state.scores.byPlayerId.get(1)!).toBeGreaterThan(
       state.scores.byPlayerId.get(2)!
     );
+  });
+
+  it("marks heated-zone snow melts as dirty chunks for snapshot deltas", () => {
+    const state = createMatchState();
+    state.zones.x[0] = 0;
+    state.zones.y[0] = 0;
+    state.zones.w[0] = 2;
+    state.zones.h[0] = 2;
+    state.zones.heated[0] = true;
+    state.zones.revealed[0] = true;
+    state.snow.depth[0] = 2;
+    state.snow.dirtyChunkIds.clear();
+
+    stepZones(state);
+
+    expect(state.snow.depth[0]).toBe(0);
+    expect(state.snow.dirtyChunkIds.has(0)).toBe(true);
   });
 });

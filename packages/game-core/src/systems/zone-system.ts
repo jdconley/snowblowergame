@@ -1,9 +1,9 @@
 import {
   FINISHER_BONUS_RATIO,
-  XP_PER_SNOW_CLEAR,
   XP_PER_ZONE_CONTRIBUTION,
   ZONE_COMPLETION_RATIO,
 } from "../constants";
+import { getChunkId } from "../stores/snow-field-store";
 import { getZoneAtCell } from "../stores/zone-store";
 import type { MatchState } from "../types";
 
@@ -77,10 +77,6 @@ function processChunkForZones(state: MatchState, chunkId: number): void {
         state.zones.revealed[zoneId] = true;
       }
 
-      // Track contribution
-      const contributions = state.zones.contributions[zoneId];
-      const prev = contributions.get(owner) ?? 0;
-      contributions.set(owner, prev + 1);
     }
   }
 }
@@ -93,7 +89,12 @@ function recountZone(state: MatchState, zoneId: number): void {
   const zy = state.zones.y[zoneId];
   const zw = state.zones.w[zoneId];
   const zh = state.zones.h[zoneId];
+  const contributions = state.zones.contributions[zoneId];
   let remaining = 0;
+  let maxCount = 0;
+  let dominant = 0;
+
+  contributions.clear();
 
   for (let dy = 0; dy < zh; dy += 1) {
     for (let dx = 0; dx < zw; dx += 1) {
@@ -101,6 +102,17 @@ function recountZone(state: MatchState, zoneId: number): void {
       const cy = zy + dy;
       if (cx >= state.snow.width || cy >= state.snow.height) continue;
       const cellIndex = cy * state.snow.width + cx;
+      const owner = state.snow.ownerPlayerId[cellIndex];
+
+      if (owner > 0) {
+        const count = (contributions.get(owner) ?? 0) + 1;
+        contributions.set(owner, count);
+        if (count > maxCount) {
+          maxCount = count;
+          dominant = owner;
+        }
+      }
+
       if (state.snow.depth[cellIndex] > 0) {
         remaining += 1;
       }
@@ -108,9 +120,7 @@ function recountZone(state: MatchState, zoneId: number): void {
   }
 
   state.zones.remainingCells[zoneId] = remaining;
-
-  // Update dominant player
-  updateDominantPlayer(state, zoneId);
+  state.zones.dominantPlayerId[zoneId] = dominant;
 }
 
 /**
@@ -169,25 +179,8 @@ function meltHeatedZone(state: MatchState, zoneId: number): void {
       // Rapidly melt any snow that lands on heated zones
       if (state.snow.depth[cellIndex] > 0) {
         state.snow.depth[cellIndex] = 0;
+        state.snow.dirtyChunkIds.add(getChunkId(state.snow, cx, cy));
       }
     }
   }
-}
-
-/**
- * Update which player has the most contributions in a zone.
- */
-function updateDominantPlayer(state: MatchState, zoneId: number): void {
-  const contributions = state.zones.contributions[zoneId];
-  let maxCount = 0;
-  let dominant = 0;
-
-  for (const [playerId, count] of contributions.entries()) {
-    if (count > maxCount) {
-      maxCount = count;
-      dominant = playerId;
-    }
-  }
-
-  state.zones.dominantPlayerId[zoneId] = dominant;
 }

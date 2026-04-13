@@ -3,7 +3,7 @@ export type SnowFieldStore = {
   height: number;
   chunkSize: number;
   depth: Uint8Array;
-  freshUntilTick: Uint16Array;
+  freshUntilTick: Uint32Array;
   /** Which player last cleared each cell (for zone ownership) */
   ownerPlayerId: Int16Array;
   /** Which player threw the fresh snow on each cell (for PvP hit detection) */
@@ -17,7 +17,7 @@ export function createSnowFieldStore(width: number, height: number, chunkSize: n
     height,
     chunkSize,
     depth: new Uint8Array(width * height).fill(3),
-    freshUntilTick: new Uint16Array(width * height),
+    freshUntilTick: new Uint32Array(width * height),
     ownerPlayerId: new Int16Array(width * height),
     freshPlayerId: new Int16Array(width * height),
     dirtyChunkIds: new Set()

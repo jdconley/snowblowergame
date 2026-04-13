@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMatchState, stepMatch } from "../index";
+import { createMatchState, stepMatch, stepPvp } from "../index";
 import { JAM_THRESHOLD, SHIELD_DURATION_TICKS, XP_PER_TIER } from "../constants";
 
 describe("pvp and progression", () => {
@@ -73,5 +73,20 @@ describe("pvp and progression", () => {
     stepMatch(state, 50);
 
     expect(state.combat.jam[0]).toBe(0);
+  });
+
+  it("still detects fresh snow hits when the match tick exceeds 65535", () => {
+    const state = createMatchState();
+    state.tick = 70_000;
+
+    const px = Math.floor(state.players.x[0]);
+    const py = Math.floor(state.players.y[0]);
+    const cellIndex = py * state.snow.width + px;
+    state.snow.freshUntilTick[cellIndex] = state.tick + 5;
+    state.snow.freshPlayerId[cellIndex] = 99;
+
+    stepPvp(state);
+
+    expect(state.combat.jam[0]).toBe(1);
   });
 });
