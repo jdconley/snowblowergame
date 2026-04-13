@@ -43,6 +43,22 @@ describe("round lifecycle", () => {
     expect(state.scores.byPlayerId.get(1)).toBe(0);
   });
 
+  it("clears bonfire carryover state when a new round starts", () => {
+    const state = createMatchState();
+    state.bonfires.pendingSnow[0] = 12;
+    state.bonfires.overload[0] = 8;
+    state.bonfires.lastDumperPlayerId[0] = 1;
+    state.round.phase = "countdown";
+    state.round.countdownTicks = 1;
+    state.snow.depth.fill(0);
+
+    stepMatch(state, 50);
+
+    expect(state.bonfires.pendingSnow[0]).toBe(0);
+    expect(state.bonfires.overload[0]).toBe(0);
+    expect(state.bonfires.lastDumperPlayerId[0]).toBe(0);
+  });
+
   it("round end is driven by actual snow depletion, not manual counter", () => {
     const state = createMatchState();
     // Leave most snow in place — round should stay running

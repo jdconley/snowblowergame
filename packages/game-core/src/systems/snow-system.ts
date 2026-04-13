@@ -1,5 +1,6 @@
 import { FRESH_SNOW_TICKS, TIER_STATS } from "../constants";
 import { getChunkId, type SnowFieldStore } from "../stores/snow-field-store";
+import { getZoneAtCell } from "../stores/zone-store";
 import type { MatchState } from "../types";
 import { getChuteWorldAngle } from "./movement-system";
 
@@ -72,6 +73,10 @@ function clearSnowUnderMachine(
 
       // Track patch ownership for zone system
       state.snow.ownerPlayerId[cellIndex] = playerId;
+      const zoneId = getZoneAtCell(state.zones, cx, cy);
+      if (zoneId >= 0) {
+        state.zones.lastClearPlayerId[zoneId] = playerId;
+      }
 
       state.snow.dirtyChunkIds.add(getChunkId(state.snow, cx, cy));
     }

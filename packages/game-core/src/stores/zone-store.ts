@@ -13,6 +13,8 @@ export type ZoneStore = {
   value: number[];
   /** Player with the most cleared patches */
   dominantPlayerId: number[];
+  /** Player who most recently cleared a patch in this zone */
+  lastClearPlayerId: number[];
   /** Spatial bounds: top-left x */
   x: number[];
   /** Spatial bounds: top-left y */
@@ -35,6 +37,7 @@ export function createZoneStore(zoneCount: number): ZoneStore {
     remainingCells: [],
     value: [],
     dominantPlayerId: new Array(zoneCount).fill(0),
+    lastClearPlayerId: new Array(zoneCount).fill(0),
     x: [],
     y: [],
     w: [],

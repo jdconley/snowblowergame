@@ -83,6 +83,7 @@ export function createMatchConnection(): MatchConnection {
               applyChunkToGrid(
                 gameState.snowDepth,
                 gameState.mapWidth,
+                gameState.mapHeight,
                 chunk.chunkId,
                 chunk.cells,
                 4, // chunkSize
@@ -133,6 +134,7 @@ export function createMatchConnection(): MatchConnection {
 function applyChunkToGrid(
   grid: number[],
   mapWidth: number,
+  mapHeight: number,
   chunkId: number,
   cells: number[],
   chunkSize: number,
@@ -146,7 +148,10 @@ function applyChunkToGrid(
     for (let dx = 0; dx < chunkSize; dx += 1) {
       const cx = chunkX + dx;
       const cy = chunkY + dy;
-      if (cellIdx < cells.length && cx < mapWidth) {
+      if (cx >= mapWidth || cy >= mapHeight) {
+        continue;
+      }
+      if (cellIdx < cells.length) {
         grid[cy * mapWidth + cx] = cells[cellIdx];
       }
       cellIdx += 1;

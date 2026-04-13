@@ -12,6 +12,7 @@ import { DurableObject, WebSocketRequestResponsePair } from "../env";
 import { serializeCheckpoint } from "../realtime/checkpoint";
 import { buildDebugStats } from "../realtime/debug-stats";
 import {
+  buildSnapshot,
   broadcastSnapshot,
   buildFullSnapshot,
 } from "../realtime/snapshot-builder";
@@ -181,6 +182,23 @@ export class MatchDO extends DurableObject {
   public async alarm(): Promise<void> {
     stepMatch(this.matchState, FIXED_TICK_MS);
     broadcastSnapshot(this.matchState, this.sessions);
+    for (const session of this.sessions.values()) {
+      const snapshotBytes = encodeServerMessage({
+        type: "snapshot",
+        ...buildSnapshot(this.matchState, session.lastAckSeq),
+      }).length;
+      const debugStats = buildDebugStats(this.matchState, snapshotBytes, FIXED_TICK_MS);
+      try {
+        session.socket.send(
+          encodeServerMessage({
+            type: "debug",
+            ...debugStats,
+          }),
+        );
+      } catch {
+        // Socket might be closed, ignore
+      }
+    }
     await this.ctx.storage.put(
       "checkpoint",
       serializeCheckpoint({ tick: this.matchState.tick }),

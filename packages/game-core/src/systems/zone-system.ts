@@ -152,12 +152,12 @@ function completeZone(state: MatchState, zoneId: number): void {
     }
   }
 
-  // Finisher bonus to dominant player (GDD §14.5)
-  const dominant = state.zones.dominantPlayerId[zoneId];
-  if (dominant > 0) {
+  // Finisher bonus goes to the player who cleared the last required patch (GDD §14.5).
+  const finisher = state.zones.lastClearPlayerId[zoneId] || state.zones.dominantPlayerId[zoneId];
+  if (finisher > 0) {
     const bonus = Math.floor(zoneValue * FINISHER_BONUS_RATIO);
-    const current = state.scores.byPlayerId.get(dominant) ?? 0;
-    state.scores.byPlayerId.set(dominant, current + bonus);
+    const current = state.scores.byPlayerId.get(finisher) ?? 0;
+    state.scores.byPlayerId.set(finisher, current + bonus);
   }
 }
 

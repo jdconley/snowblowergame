@@ -1,4 +1,5 @@
 import { COUNTDOWN_TICKS, ROUND_END_SNOW_RATIO } from "../constants";
+import { createBonfireStore } from "../stores/bonfire-store";
 import { createSnowFieldStore } from "../stores/snow-field-store";
 import { createZoneStore } from "../stores/zone-store";
 import type { MatchState } from "../types";
@@ -29,6 +30,7 @@ function resetRound(state: MatchState): void {
 
   // Reset zones
   state.zones = createZoneStore(state.zones.count);
+  state.bonfires = createBonfireStore(state.bonfires.count);
 
   // Reset round scores (session scores persist)
   for (const playerId of state.scores.byPlayerId.keys()) {
