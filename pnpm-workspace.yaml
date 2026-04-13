@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "tests/*"
+
+catalog:
+  typescript: ^6.0.2
+  vitest: ^4.1.4
+  eslint: ^10.2.0

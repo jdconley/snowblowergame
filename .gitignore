@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.wrangler/
+
+# Environment
+.env
+.env.keys
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+
+# IDE / Editor
+.idea/
+*.swp
+*.swo
+
+# Conductor / Agent
+.context/
+.claude/worktrees/
+
+# Test
+coverage/
+tests/e2e/test-results/

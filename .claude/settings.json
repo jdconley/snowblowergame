@@ -1,0 +1,14 @@
+{
+  "worktree": {
+    "symlinkDirectories": [
+      "node_modules",
+      "apps/web/node_modules",
+      "apps/worker/node_modules",
+      "packages/game-core/node_modules",
+      "packages/protocol/node_modules",
+      "packages/maps/node_modules",
+      "packages/config/node_modules",
+      "tests/e2e/node_modules"
+    ]
+  }
+}

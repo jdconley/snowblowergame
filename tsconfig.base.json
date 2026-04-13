@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "ignoreDeprecations": "6.0",
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@snowblower/config/*": ["packages/config/src/*"],
+      "@snowblower/protocol/*": ["packages/protocol/src/*"],
+      "@snowblower/maps/*": ["packages/maps/src/*"],
+      "@snowblower/game-core/*": ["packages/game-core/src/*"]
+    }
+  }
+}
