@@ -1,0 +1,26 @@
+---
+description: Worktree setup instructions for new Cursor windows
+globs:
+alwaysApply: true
+---
+
+# Worktree Setup
+
+Cursor background agents use `.cursor/environment.json` to run `./scripts/setup-worktree.sh` when a fresh machine or worktree environment is prepared.
+
+This project uses pnpm with a global virtual store (`~/.pnpm-global-virtual-store`) so worktree installs are fast.
+
+If setup did not complete cleanly, rerun `./scripts/setup-worktree.sh` from the repo root before making changes.
+
+## Local Development
+
+```sh
+pnpm dev:worker   # Game server on :8787
+pnpm dev:web      # Web client on :4173
+```
+
+## Key Commands
+
+- `pnpm test` — run all tests
+- `pnpm typecheck` — type check all packages
+- `pnpm dev` — start both servers

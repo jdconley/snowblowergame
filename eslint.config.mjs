@@ -10,13 +10,30 @@ export default [
   {
     files: ["**/*.ts", "**/*.tsx"],
     languageOptions: {
-      parser: tsParser
+      parser: tsParser,
+      globals: {
+        HTMLElement: "readonly",
+        KeyboardEvent: "readonly",
+        Request: "readonly",
+        Response: "readonly",
+        URL: "readonly",
+        console: "readonly",
+        document: "readonly",
+        process: "readonly",
+        window: "readonly"
+      }
     },
     plugins: {
       "@typescript-eslint": tsPlugin
     },
     rules: {
-      ...tsPlugin.configs.recommended.rules
+      ...tsPlugin.configs.recommended.rules,
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        {
+          argsIgnorePattern: "^_"
+        }
+      ]
     }
   }
 ];

@@ -4,10 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "echo build worker",
-    "dev": "echo dev worker",
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx watch src/dev.ts",
     "lint": "eslint src --ext .ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.20.6",
+    "ws": "^8.20.0"
   }
 }

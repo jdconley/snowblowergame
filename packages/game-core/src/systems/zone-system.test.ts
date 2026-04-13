@@ -2,20 +2,113 @@ import { describe, expect, it } from "vitest";
 import { createMatchState, stepMatch } from "../index";
 
 describe("zone completion", () => {
-  it("reveals a hidden zone on first contact", () => {
+  it("reveals a hidden zone when a player clears snow inside it", () => {
     const state = createMatchState();
+    // Place player inside zone 0's bounds
+    const zx = state.zones.x[0];
+    const zy = state.zones.y[0];
+    state.players.x[0] = zx + 1;
+    state.players.y[0] = zy + 1;
 
     stepMatch(state, 50);
 
     expect(state.zones.revealed[0]).toBe(true);
   });
 
-  it("heats a zone after reaching 95 percent clear", () => {
+  it("does not reveal a zone if no player clears inside it", () => {
     const state = createMatchState();
-    state.zones.remainingCells[0] = 1;
+    // Place player far from any zone
+    state.players.x[0] = 0;
+    state.players.y[0] = 0;
+
+    stepMatch(state, 50);
+
+    // Zone 0 starts at (2,2), player is at (0,0) — shouldn't reach it in one tick
+    // But it may reveal if the player's ejected snow lands in the zone.
+    // For this test, set zones far away.
+    const farState = createMatchState();
+    farState.zones.x[0] = 14;
+    farState.zones.y[0] = 14;
+    farState.players.x[0] = 0;
+    farState.players.y[0] = 0;
+
+    stepMatch(farState, 50);
+
+    expect(farState.zones.revealed[0]).toBe(false);
+  });
+
+  it("heats a zone after clearing 95% of its cells", () => {
+    const state = createMatchState();
+    const zx = state.zones.x[0];
+    const zy = state.zones.y[0];
+    const zw = state.zones.w[0];
+    const zh = state.zones.h[0];
+    const total = zw * zh;
+
+    // Clear 95%+ of the zone's snow cells and mark ownership
+    let cleared = 0;
+    for (let dy = 0; dy < zh; dy += 1) {
+      for (let dx = 0; dx < zw; dx += 1) {
+        const cx = zx + dx;
+        const cy = zy + dy;
+        const cellIndex = cy * state.snow.width + cx;
+        if (cleared < Math.ceil(total * 0.96)) {
+          state.snow.depth[cellIndex] = 0;
+          state.snow.ownerPlayerId[cellIndex] = 1;
+          cleared += 1;
+        }
+      }
+    }
+
+    // Reveal the zone first
+    state.zones.revealed[0] = true;
 
     stepMatch(state, 50);
 
     expect(state.zones.heated[0]).toBe(true);
+  });
+
+  it("distributes score proportionally by contribution", () => {
+    const state = createMatchState();
+    // Add a second player with all required store entries
+    state.players.ids.push(2);
+    state.players.heading.push(0);
+    state.players.chuteIndex.push(2);
+    state.players.x.push(0);
+    state.players.y.push(0);
+    state.scores.byPlayerId.set(2, 0);
+    state.progression.xp.push(0);
+    state.progression.tier.push(0);
+    state.combat.jam.push(0);
+    state.combat.pendingFreshHits.push(0);
+    state.combat.stallTicks.push(0);
+    state.combat.shieldTicks.push(0);
+
+    const zx = state.zones.x[0];
+    const zy = state.zones.y[0];
+    const zw = state.zones.w[0];
+    const zh = state.zones.h[0];
+
+    // Player 1 cleared 6 cells, player 2 cleared 3 cells
+    let count = 0;
+    for (let dy = 0; dy < zh; dy += 1) {
+      for (let dx = 0; dx < zw; dx += 1) {
+        const cx = zx + dx;
+        const cy = zy + dy;
+        const cellIndex = cy * state.snow.width + cx;
+        state.snow.depth[cellIndex] = 0;
+        state.snow.ownerPlayerId[cellIndex] = count < 6 ? 1 : 2;
+        count += 1;
+      }
+    }
+
+    state.zones.revealed[0] = true;
+    stepMatch(state, 50);
+
+    expect(state.zones.heated[0]).toBe(true);
+    // Player 1 should have more score than player 2
+    expect(state.scores.byPlayerId.get(1)!).toBeGreaterThan(
+      state.scores.byPlayerId.get(2)!
+    );
   });
 });

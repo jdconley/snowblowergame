@@ -1,0 +1,11 @@
+{
+  "name": "snowblower-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-04-12",
+  "durable_objects": {
+    "bindings": [
+      { "name": "LOBBY_DO", "class_name": "LobbyDO" },
+      { "name": "MATCH_DO", "class_name": "MatchDO" }
+    ]
+  }
+}

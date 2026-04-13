@@ -4,6 +4,7 @@
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "build": "pnpm -r build",
+    "dev": "pnpm dev:worker & pnpm dev:web",
     "dev:web": "pnpm --filter @snowblower/web dev",
     "dev:worker": "pnpm --filter @snowblower/worker dev",
     "lint": "pnpm -r lint",

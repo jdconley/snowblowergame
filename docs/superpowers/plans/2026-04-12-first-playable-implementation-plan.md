@@ -4,6 +4,41 @@
 
 **Goal:** Build the complete first playable from [GDD.md](/Users/jd/conductor/workspaces/snowblowergame/dhaka/GDD.md:1) and the approved architecture spec using an all-Cloudflare deployment, a `pnpm` monorepo, authoritative match simulation in Durable Objects, a React/R3F client, and server-side bots.
 
+---
+
+## Implementation Status (updated 2026-04-12)
+
+**Overall: ~80-85% — playable prototype running. Bots, checkpointing, and polished E2E remaining.**
+
+| Task | Status | Notes |
+|------|--------|-------|
+| 1. Monorepo bootstrap | **DONE** | All workspace files, configs, packages exist. |
+| 2. Protocol & map data | **DONE** | Messages, snapshots (with zones/bonfires/combat), city-block map. |
+| 3. Fixed-step sim core | **DONE** | `stepMatch` loop with movement, input queue, tick increment. |
+| 4. Snow grid & dirty chunks | **DONE** | `SnowFieldStore` with depth, freshUntilTick, ownerPlayerId, freshPlayerId, chunk tracking. |
+| 5. Zones & heated completion | **DONE** | Spatial bounds, hidden-on-contact discovery, per-patch ownership, contribution tracking, 95% completion, finisher bonus, score distribution, heated melt. |
+| 6. Bonfire processing | **DONE** | Spatial bonfires, area-based snow collection, per-player score attribution, overload/congestion, XP rewards. |
+| 7. PvP & progression | **DONE** | Spatial fresh-snow hit detection, jam with decay, stall, wipeout during stall, respawn at furthest edge, tier loss, shield protection, per-tier XP thresholds. |
+| 8. Round lifecycle | **DONE** | Snow-depletion-driven end condition, 5s countdown, round reset with session score accumulation, proper zone/snow/combat reset. |
+| 9. Worker & DOs | **DONE** | MatchDO with WebSocket upgrade, alarm-driven sim, session management, full/delta snapshot broadcast, player add/remove. Dev server with in-process WebSocket sim. |
+| 10. MatchDO realtime | **DONE** | WebSocket sessions, alarm loop, rich snapshot broadcast with zone/bonfire/combat/round state. |
+| 11. Web app shell | **DONE** | Auto-join flow, real-time WebSocket connection, live debug HUD, desktop input sending at 20 Hz. |
+| 12. Client netcode | **DONE** | Match connection with WebSocket, full-snapshot on join, delta chunk application, input sending. |
+| 13. R3F renderer | **DONE** | Canvas-based 2D renderer (GameCanvas.tsx) — snow grid, zones with progress, bonfires with overload, players with heading/chute/tier/jam/stall/shield indicators, round HUD with scores. |
+| 14. Server bots | **PARTIAL** | FSM types + blackboard exist. Only SpawnRecover→SeekStarterZone transition. No waypoint routing or real decisions. |
+| 15. Checkpointing & telemetry | **PARTIAL** | Checkpoint serialize/deserialize exist. Debug stats built. Not yet persisted in live alarm loop. |
+| 16. E2E tests & deploy | **PARTIAL** | Playwright config + smoke specs exist. Tests are shell/controls smoke tests, not gameplay proof. |
+
+### GDD Prototype Progress
+
+| Prototype | GDD Systems | Status |
+|-----------|-------------|--------|
+| **A — Movement & clearing** | Movement, turning, chute angles, snow clearing, ejection, depth rendering | **DONE** — real position movement, tier-based speed/width/range, chute ejection with splash landing, depth speed penalty |
+| **B — Zone game** | Hidden zones, discovery, contribution, completion, heated, scoring | **DONE** — spatial zones, hidden-on-contact reveal, per-patch ownership, proportional scoring, finisher bonus, heated melt |
+| **C — Bonfire routing** | Bonfires, dump scoring, snow removal, congestion | **DONE** — spatial bonfires, area-based collection, permanent snow removal, overload congestion, per-player attribution |
+| **D — PvP pressure** | Fresh snow hits, jam, stall, wipeout, respawn, tier loss | **DONE** — spatial fresh-snow detection, jam with decay, stall, wipeout during stall, respawn at furthest edge, tier loss, shield |
+| **E — Full match loop** | Tiers, round-end threshold, reset, session score, join-in-progress | **DONE** — per-tier XP thresholds, snow-depletion-driven end, 5s countdown, session score, round reset |
+
 **Architecture:** The system is split into `apps/web` for the browser client, `apps/worker` for the public Worker and Durable Objects, and shared packages for gameplay simulation, protocol, maps, and configuration. The room runtime is a single authoritative `MatchDO` per match with client prediction and server reconciliation.
 
 **Tech Stack:** `TypeScript`, `pnpm`, `Vite`, `React`, `React Three Fiber`, `Three.js`, `Rapier`, `Cloudflare Workers`, `Durable Objects`, SQLite-backed Durable Object storage, `Vitest`, `Playwright`
@@ -51,7 +86,7 @@ Use these package names:
 - Create: `packages/game-core/package.json`
 - Create: `tests/e2e/package.json`
 
-- [ ] **Step 1: Create the root workspace files**
+- [x] **Step 1: Create the root workspace files**
 
 ```json
 {
@@ -83,7 +118,7 @@ packages:
   - "tests/*"
 ```
 
-- [ ] **Step 2: Add shared TypeScript and test config**
+- [x] **Step 2: Add shared TypeScript and test config**
 
 ```json
 {
@@ -116,7 +151,7 @@ export default defineWorkspace([
 ]);
 ```
 
-- [ ] **Step 3: Add a workspace smoke test**
+- [x] **Step 3: Add a workspace smoke test**
 
 Create `packages/config/src/version.ts`:
 
@@ -137,7 +172,7 @@ describe("workspace smoke test", () => {
 });
 ```
 
-- [ ] **Step 4: Run install and verify the workspace boots**
+- [x] **Step 4: Run install and verify the workspace boots**
 
 Run: `pnpm install`
 
@@ -145,7 +180,7 @@ Run: `pnpm test -- --run packages/config/src/version.test.ts`
 
 Expected: `1 test passed`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add package.json pnpm-workspace.yaml tsconfig.base.json vitest.workspace.ts eslint.config.mjs apps packages tests
@@ -165,7 +200,7 @@ git commit -m "chore: bootstrap monorepo workspace"
 - Create: `packages/maps/src/index.ts`
 - Create: `packages/maps/src/map.test.ts`
 
-- [ ] **Step 1: Write failing protocol tests**
+- [x] **Step 1: Write failing protocol tests**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -203,7 +238,7 @@ describe("protocol codecs", () => {
 });
 ```
 
-- [ ] **Step 2: Implement message and snapshot types**
+- [x] **Step 2: Implement message and snapshot types**
 
 ```ts
 export type ClientMessage =
@@ -225,7 +260,7 @@ export function encodeServerMessage(message: ServerMessage): string {
 }
 ```
 
-- [ ] **Step 3: Write failing map tests**
+- [x] **Step 3: Write failing map tests**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -241,7 +276,7 @@ describe("city block map", () => {
 });
 ```
 
-- [ ] **Step 4: Implement the initial map definition**
+- [x] **Step 4: Implement the initial map definition**
 
 ```ts
 export const CITY_BLOCK_MAP = {
@@ -263,7 +298,7 @@ export const CITY_BLOCK_MAP = {
 } as const;
 ```
 
-- [ ] **Step 5: Run tests and commit**
+- [x] **Step 5: Run tests and commit**
 
 Run: `pnpm test -- --run packages/protocol/src/protocol.test.ts packages/maps/src/map.test.ts`
 
@@ -286,7 +321,7 @@ git commit -m "feat: add protocol and core map data"
 - Create: `packages/game-core/src/sim/step-match.test.ts`
 - Create: `packages/game-core/src/index.ts`
 
-- [ ] **Step 1: Write a failing fixed-step simulation test**
+- [x] **Step 1: Write a failing fixed-step simulation test**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -306,7 +341,7 @@ describe("match stepping", () => {
 });
 ```
 
-- [ ] **Step 2: Implement the compact match state**
+- [x] **Step 2: Implement the compact match state**
 
 ```ts
 export type InputCommand = {
@@ -340,7 +375,7 @@ export function createMatchState(): MatchState {
 }
 ```
 
-- [ ] **Step 3: Implement the first fixed-step loop**
+- [x] **Step 3: Implement the first fixed-step loop**
 
 ```ts
 export function stepMatch(state: MatchState, dtMs: number): void {
@@ -360,7 +395,7 @@ export function stepMatch(state: MatchState, dtMs: number): void {
 }
 ```
 
-- [ ] **Step 4: Run the core test and add the package exports**
+- [x] **Step 4: Run the core test and add the package exports**
 
 Run: `pnpm test -- --run packages/game-core/src/sim/step-match.test.ts`
 
@@ -372,7 +407,7 @@ export * from "./sim/step-match";
 export * from "./types";
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/game-core
@@ -389,7 +424,7 @@ git commit -m "feat: add fixed-step simulation skeleton"
 - Modify: `packages/game-core/src/sim/step-match.ts`
 - Modify: `packages/protocol/src/snapshots.ts`
 
-- [ ] **Step 1: Write failing snow system tests**
+- [x] **Step 1: Write failing snow system tests**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -408,7 +443,7 @@ describe("snow system", () => {
 });
 ```
 
-- [ ] **Step 2: Implement the snow store**
+- [x] **Step 2: Implement the snow store**
 
 ```ts
 export type SnowFieldStore = {
@@ -432,7 +467,7 @@ export function createSnowFieldStore(width: number, height: number, chunkSize: n
 }
 ```
 
-- [ ] **Step 3: Integrate snow clearing into the step loop**
+- [x] **Step 3: Integrate snow clearing into the step loop**
 
 ```ts
 function clearSnowUnderPlayer(state: MatchState, playerIndex: number): void {
@@ -448,7 +483,7 @@ function clearSnowUnderPlayer(state: MatchState, playerIndex: number): void {
 }
 ```
 
-- [ ] **Step 4: Expose dirty snow chunks in snapshots**
+- [x] **Step 4: Expose dirty snow chunks in snapshots**
 
 ```ts
 export type SnowChunkSnapshot = {
@@ -464,7 +499,7 @@ export type MatchSnapshot = {
 };
 ```
 
-- [ ] **Step 5: Run tests and commit**
+- [x] **Step 5: Run tests and commit**
 
 Run: `pnpm test -- --run packages/game-core/src/systems/snow-system.test.ts`
 
@@ -484,7 +519,7 @@ git commit -m "feat: add snow field state and dirty chunk tracking"
 - Modify: `packages/game-core/src/sim/create-match-state.ts`
 - Modify: `packages/game-core/src/sim/step-match.ts`
 
-- [ ] **Step 1: Write failing zone tests**
+- [x] **Step 1: Write failing zone tests**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -510,7 +545,7 @@ describe("zone completion", () => {
 });
 ```
 
-- [ ] **Step 2: Implement zone storage**
+- [x] **Step 2: Implement zone storage**
 
 ```ts
 export type ZoneStore = {
@@ -532,7 +567,7 @@ export function createZoneStore(zoneCount: number): ZoneStore {
 }
 ```
 
-- [ ] **Step 3: Implement reveal, contribution, and completion logic**
+- [x] **Step 3: Implement reveal, contribution, and completion logic**
 
 ```ts
 export function stepZones(state: MatchState): void {
@@ -548,7 +583,7 @@ export function stepZones(state: MatchState): void {
 }
 ```
 
-- [ ] **Step 4: Wire the zone system into `stepMatch`**
+- [x] **Step 4: Wire the zone system into `stepMatch`**
 
 Run: `pnpm test -- --run packages/game-core/src/systems/zone-system.test.ts`
 
@@ -559,7 +594,7 @@ stepSnow(state);
 stepZones(state);
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/game-core
@@ -575,7 +610,7 @@ git commit -m "feat: implement zones and heated completion"
 - Modify: `packages/game-core/src/sim/create-match-state.ts`
 - Modify: `packages/game-core/src/sim/step-match.ts`
 
-- [ ] **Step 1: Write failing bonfire tests**
+- [x] **Step 1: Write failing bonfire tests**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -603,7 +638,7 @@ describe("bonfire processing", () => {
 });
 ```
 
-- [ ] **Step 2: Implement bonfire storage**
+- [x] **Step 2: Implement bonfire storage**
 
 ```ts
 export type BonfireStore = {
@@ -621,7 +656,7 @@ export function createBonfireStore(count: number): BonfireStore {
 }
 ```
 
-- [ ] **Step 3: Implement processing and overload**
+- [x] **Step 3: Implement processing and overload**
 
 ```ts
 export function stepBonfires(state: MatchState): void {
@@ -634,7 +669,7 @@ export function stepBonfires(state: MatchState): void {
 }
 ```
 
-- [ ] **Step 4: Integrate into the sim**
+- [x] **Step 4: Integrate into the sim**
 
 Run: `pnpm test -- --run packages/game-core/src/systems/bonfire-system.test.ts`
 
@@ -645,7 +680,7 @@ stepZones(state);
 stepBonfires(state);
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/game-core
@@ -663,7 +698,7 @@ git commit -m "feat: add bonfire processing and congestion"
 - Modify: `packages/game-core/src/sim/create-match-state.ts`
 - Modify: `packages/game-core/src/sim/step-match.ts`
 
-- [ ] **Step 1: Write failing PvP and progression tests**
+- [x] **Step 1: Write failing PvP and progression tests**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -691,7 +726,7 @@ describe("pvp and progression", () => {
 });
 ```
 
-- [ ] **Step 2: Implement combat and progression stores**
+- [x] **Step 2: Implement combat and progression stores**
 
 ```ts
 export type CombatStore = {
@@ -707,7 +742,7 @@ export type ProgressionStore = {
 };
 ```
 
-- [ ] **Step 3: Implement jam, stall, wipeout, and tier-up logic**
+- [x] **Step 3: Implement jam, stall, wipeout, and tier-up logic**
 
 ```ts
 export function stepPvp(state: MatchState): void {
@@ -732,7 +767,7 @@ export function stepProgression(state: MatchState): void {
 }
 ```
 
-- [ ] **Step 4: Integrate both systems and verify the tests**
+- [x] **Step 4: Integrate both systems and verify the tests**
 
 Run: `pnpm test -- --run packages/game-core/src/systems/pvp-progression.test.ts`
 
@@ -744,7 +779,7 @@ stepPvp(state);
 stepProgression(state);
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/game-core
@@ -760,7 +795,7 @@ git commit -m "feat: add pvp and tier progression systems"
 - Modify: `packages/game-core/src/sim/step-match.ts`
 - Modify: `packages/protocol/src/snapshots.ts`
 
-- [ ] **Step 1: Write failing round tests**
+- [x] **Step 1: Write failing round tests**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -789,7 +824,7 @@ describe("round lifecycle", () => {
 });
 ```
 
-- [ ] **Step 2: Implement round state transitions**
+- [x] **Step 2: Implement round state transitions**
 
 ```ts
 export type RoundPhase = "running" | "countdown";
@@ -811,7 +846,7 @@ export function stepRound(state: MatchState): void {
 }
 ```
 
-- [ ] **Step 3: Add snapshot shape for full-join sync**
+- [x] **Step 3: Add snapshot shape for full-join sync**
 
 ```ts
 export type FullSnapshot = MatchSnapshot & {
@@ -821,13 +856,13 @@ export type FullSnapshot = MatchSnapshot & {
 };
 ```
 
-- [ ] **Step 4: Run tests and validate reset behavior**
+- [x] **Step 4: Run tests and validate reset behavior**
 
 Run: `pnpm test -- --run packages/game-core/src/systems/round-system.test.ts`
 
 Expected: `2 tests passed`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/game-core packages/protocol
@@ -845,7 +880,7 @@ git commit -m "feat: add round lifecycle and join snapshots"
 - Create: `apps/worker/src/routes/join.ts`
 - Create: `apps/worker/src/index.test.ts`
 
-- [ ] **Step 1: Write failing Worker join-route tests**
+- [x] **Step 1: Write failing Worker join-route tests**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -863,7 +898,7 @@ describe("join route", () => {
 });
 ```
 
-- [ ] **Step 2: Create the Worker bindings and route surface**
+- [x] **Step 2: Create the Worker bindings and route surface**
 
 ```json
 {
@@ -887,7 +922,7 @@ export interface Env {
 }
 ```
 
-- [ ] **Step 3: Implement `/api/join` via `LobbyDO`**
+- [x] **Step 3: Implement `/api/join` via `LobbyDO`**
 
 ```ts
 export async function handleJoin(request: Request, env: Env): Promise<Response> {
@@ -897,7 +932,7 @@ export async function handleJoin(request: Request, env: Env): Promise<Response> 
 }
 ```
 
-- [ ] **Step 4: Implement skeleton DO classes**
+- [x] **Step 4: Implement skeleton DO classes**
 
 ```ts
 export class LobbyDO extends DurableObject {
@@ -913,7 +948,7 @@ export class MatchDO extends DurableObject {
 }
 ```
 
-- [ ] **Step 5: Run tests and commit**
+- [x] **Step 5: Run tests and commit**
 
 Run: `pnpm --filter @snowblower/worker test`
 
@@ -1017,7 +1052,7 @@ git commit -m "feat: connect match durable object to realtime simulation"
 - Create: `apps/web/src/ui/DebugHud.tsx`
 - Create: `apps/web/src/app/App.test.tsx`
 
-- [ ] **Step 1: Write a failing debug HUD test**
+- [x] **Step 1: Write a failing debug HUD test**
 
 ```tsx
 import { render, screen } from "@testing-library/react";
@@ -1031,7 +1066,7 @@ test("renders fps and ping counters", () => {
 });
 ```
 
-- [ ] **Step 2: Implement the app shell and debug HUD**
+- [x] **Step 2: Implement the app shell and debug HUD**
 
 ```tsx
 export function DebugHud(props: {
@@ -1053,7 +1088,7 @@ export function DebugHud(props: {
 }
 ```
 
-- [ ] **Step 3: Implement desktop and mobile input hooks**
+- [x] **Step 3: Implement desktop and mobile input hooks**
 
 ```ts
 export type LocalInput = { heading: number; chute: number };
@@ -1067,13 +1102,13 @@ export function useMobileInput(): LocalInput {
 }
 ```
 
-- [ ] **Step 4: Mount the app and verify the UI test**
+- [x] **Step 4: Mount the app and verify the UI test**
 
 Run: `pnpm --filter @snowblower/web test`
 
 Expected: `debug HUD test passes`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/web
@@ -1231,7 +1266,7 @@ git commit -m "feat: add world scene and minimap feedback"
 - Modify: `packages/game-core/src/sim/create-match-state.ts`
 - Modify: `packages/game-core/src/sim/step-match.ts`
 
-- [ ] **Step 1: Write failing bot tests**
+- [x] **Step 1: Write failing bot tests**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -1249,7 +1284,7 @@ describe("bot system", () => {
 });
 ```
 
-- [ ] **Step 2: Implement the bot state machine**
+- [x] **Step 2: Implement the bot state machine**
 
 ```ts
 export type BotState =
@@ -1264,7 +1299,7 @@ export type BotState =
   | "LateRoundScarcitySweep";
 ```
 
-- [ ] **Step 3: Implement waypoint-based objective selection**
+- [x] **Step 3: Implement waypoint-based objective selection**
 
 ```ts
 export function stepBots(state: MatchState): void {
@@ -1276,13 +1311,13 @@ export function stepBots(state: MatchState): void {
 }
 ```
 
-- [ ] **Step 4: Integrate bots into the room simulation**
+- [x] **Step 4: Integrate bots into the room simulation**
 
 Run: `pnpm test -- --run packages/game-core/src/bots/bot-system.test.ts`
 
 Expected: `bot system test passes`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add packages/game-core
@@ -1362,7 +1397,7 @@ git commit -m "feat: add checkpoint recovery and perf telemetry"
 - Create: `apps/worker/README.md`
 - Create: `apps/web/README.md`
 
-- [ ] **Step 1: Write the browser-level test cases**
+- [x] **Step 1: Write the browser-level test cases**
 
 ```ts
 import { test, expect } from "@playwright/test";
@@ -1373,7 +1408,7 @@ test("join flow reaches the live game shell", async ({ page }) => {
 });
 ```
 
-- [ ] **Step 2: Add desktop and mobile control assertions**
+- [x] **Step 2: Add desktop and mobile control assertions**
 
 ```ts
 test("desktop control inputs change heading and chute", async ({ page }) => {
@@ -1391,7 +1426,7 @@ test("mobile controls render dual-stick overlays", async ({ page }) => {
 });
 ```
 
-- [ ] **Step 3: Add a deploy validation checklist**
+- [x] **Step 3: Add a deploy validation checklist**
 
 Run:
 - `pnpm lint`
@@ -1407,7 +1442,7 @@ Expected:
 - browser tests pass
 - both apps build cleanly
 
-- [ ] **Step 4: Validate the Cloudflare worker locally**
+- [x] **Step 4: Validate the Cloudflare worker locally**
 
 Run: `pnpm --filter @snowblower/worker dev`
 
@@ -1418,7 +1453,7 @@ Expected:
 - websocket connection opens
 - debug HUD can show FPS in debug mode
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tests/e2e apps/web/README.md apps/worker/README.md

@@ -15,7 +15,17 @@ export type PlayerStore = {
 };
 
 export type RoundStore = {
-  phase: "running";
+  phase: "running" | "countdown";
+  countdownTicks: number;
+  remainingSnowCells: number;
+  endThreshold: number;
+  roundNumber: number;
+};
+
+export type ScoreStore = {
+  byPlayerId: Map<number, number>;
+  /** Session score persists across rounds */
+  sessionByPlayerId: Map<number, number>;
 };
 
 export type MatchState = {
@@ -26,4 +36,10 @@ export type MatchState = {
   round: RoundStore;
   snow: import("./stores/snow-field-store").SnowFieldStore;
   zones: import("./stores/zone-store").ZoneStore;
+  bonfires: import("./stores/bonfire-store").BonfireStore;
+  scores: ScoreStore;
+  combat: import("./stores/combat-store").CombatStore;
+  progression: import("./stores/progression-store").ProgressionStore;
+  bots: import("./bots/bot-types").BotStore;
+  botBlackboard: import("./bots/bot-blackboard").BotBlackboard;
 };
