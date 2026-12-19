@@ -24,6 +24,8 @@ pub const MINI: usize = 256;
 
 const TILT: f32 = 0.94;
 const FOV: f32 = 0.663;
+/// Least room between the side of the screen and a machine against the edge of the map, metres.
+const SIDE: f32 = 3.5;
 /// A machine's name tag, a fire, a zone.
 const M_PLAYER: f32 = 1.0;
 const M_FIRE: f32 = 2.0;
@@ -212,6 +214,11 @@ impl Scene {
         34.0 / self.aspect().sqrt() * self.zoom
     }
 
+    /// Metres of ground from the middle of the screen to its side, once the camera settles at `zoom`.
+    fn half_width(&self, zoom: f32) -> f32 {
+        34.0 * self.aspect().sqrt() * (FOV / 2.0).tan() * zoom
+    }
+
     pub fn frame(&mut self, g: &Game, dt: f32) {
         self.time += dt;
         let poses = self.poses(g);
@@ -267,7 +274,9 @@ impl Scene {
             rate = 0.7;
         }
         // Little of what's past the edge shows, except to the south, where the HUD would cover a machine.
-        to = [to[0].clamp(9.0, 119.0), to[1].clamp(9.0, 125.5)];
+        // A narrow screen has to go nearer the sides to keep a machine on it.
+        let side = (self.half_width(zoom) - SIDE).clamp(0.0, 9.0);
+        to = [to[0].clamp(side, 128.0 - side), to[1].clamp(9.0, 125.5)];
         if !self.placed {
             self.at = to;
             self.zoom = zoom;
