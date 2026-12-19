@@ -1,0 +1,81 @@
+name: CI
+
+# Checks every pull request, and every push to main, which then deploys the server and web game.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  RUST: "1.94.1"
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default "$RUST"
+      - run: pnpm install --frozen-lockfile
+      - run: mkdir -p apps/web/src/generated && pnpm build
+      - run: pnpm check
+
+  deploy:
+    name: Deploy the server and web game
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check the Cloudflare credentials
+        id: creds
+        run: |
+          # Until the secrets exist the deploy is skipped, not failed.
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Deploy::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is unset, so the deploy is skipped. See README.md."
+          fi
+      - if: steps.creds.outputs.ready == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - if: steps.creds.outputs.ready == 'true'
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - if: steps.creds.outputs.ready == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Build and deploy
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST"
+          # worker-build must match the worker crate's version.
+          cargo install worker-build --locked --version "$(grep -A1 'name = "worker"' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
+          pnpm install --frozen-lockfile
+          mkdir -p apps/web/src/generated
+          pnpm run deploy
+      - name: Check it's up
+        if: steps.creds.outputs.ready == 'true'
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors https://snowblower.conleychaos.com/healthz
