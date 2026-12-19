@@ -1,7 +1,8 @@
 name: iOS
 
 # A push to main that changes the app (its shell or the Rust core inside it) uploads a build to
-# TestFlight. A pull request builds it unsigned. By hand, "Run workflow" on main uploads a fresh
+# TestFlight and sends it to the outside testers, Family and Friends, as well as the Internal group,
+# which gets every build. A pull request builds it unsigned. By hand, "Run workflow" on main uploads a fresh
 # build, or sends one that is already uploaded to a TestFlight group.
 on:
   pull_request:
@@ -20,7 +21,7 @@ on:
       group:
         description: TestFlight group (an external group goes through beta app review)
         type: string
-        default: Internal
+        default: Family and Friends
       build:
         description: Send this already-uploaded build number instead of making a new one
         type: string
@@ -144,10 +145,16 @@ jobs:
       - name: Send it to the testers
         env:
           BUILD: ${{ inputs.build || steps.upload.outputs.build }}
-          GROUP: ${{ inputs.group || 'Internal' }}
+          GROUP: ${{ inputs.group || 'Family and Friends' }}
           FROM: ${{ steps.since.outputs.from }}
         run: |
           if [ -n "$FROM" ] && git cat-file -e "$FROM^{commit}" 2>/dev/null; then
+            # A push that only touched scripts or this workflow stays with the Internal group: the
+            # others never get an identical build.
+            if git diff --quiet "$FROM" HEAD -- App project.yml ../../crates/client ../../crates/sim; then
+              echo "::notice title=TestFlight::no app change since $FROM, so \"$GROUP\" doesn't get this build"
+              exit 0
+            fi
             scripts/distribute.swift --build "$BUILD" --group "$GROUP" --from "$FROM"
           else
             scripts/distribute.swift --build "$BUILD" --group "$GROUP"

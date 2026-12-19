@@ -2,14 +2,14 @@
 // Sends an uploaded build to a TestFlight beta group through the App Store Connect API.
 //
 //   scripts/distribute.swift --dry-run       read only: print the notes and every change it would make
-//   scripts/distribute.swift --build 202611020653 --group "Internal"
+//   scripts/distribute.swift --build 202611020653 --group "Family and Friends"
 //   scripts/distribute.swift --status        read only: the latest builds, their beta review state and
 //                                            the App Store versions in review
 //   scripts/distribute.swift --review-only --build 202611270111   only submit a build already in the group
 //                                            for beta app review (when an earlier build's review held it up)
 //
 //   --build N      the build number (CFBundleVersion) testflight.sh printed; default: the newest upload
-//   --group NAME   the beta group, looked up by name; default "Internal"
+//   --group NAME   the beta group, looked up by name; default "Family and Friends"
 //   --since DATE   list commits after DATE (anything `git log --since` takes) in "What to Test",
 //                  instead of those since the group's previous build
 //   --timeout MIN  minutes to wait for App Store Connect to finish processing; default 30
@@ -52,7 +52,7 @@ var statusOnly = false
 /// `--review-only`: skip What to Test and the group; only submit the build for beta app review.
 var reviewOnly = false
 var buildNumber: String?
-var groupName = "Internal"
+var groupName = "Family and Friends"
 var since: String?
 /// `--from SHA`: list the app's commits after SHA (the push's previous main) in What to Test.
 var fromCommit: String?
