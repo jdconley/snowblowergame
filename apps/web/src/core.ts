@@ -11,7 +11,7 @@ interface Exports {
   sb_mode(c: number, mode: number, name: number): void;
   sb_viewport(c: number, w: number, h: number): void;
   sb_steer(c: number, dx: number, dy: number): void;
-  sb_point(c: number, x: number, y: number): void;
+  sb_mouse(c: number, x: number, y: number): void;
   sb_chute(c: number, to: number): void;
   sb_emote(c: number, e: number): void;
   sb_frame(c: number, dt: number): void;
@@ -132,11 +132,13 @@ export class Core {
   viewport(w: number, h: number): void {
     this.x.sb_viewport(this.c, w, h);
   }
+  /** Keys and thumbs: heads that way on screen, and keeps steering until the mouse is swept to take it back. */
   steer(dx: number, dy: number): void {
     this.x.sb_steer(this.c, dx, dy);
   }
-  point(x: number, y: number): void {
-    this.x.sb_point(this.c, x, y);
+  /** Where the mouse is, in CSS pixels. The core decides when that steers. */
+  mouse(x: number, y: number): void {
+    this.x.sb_mouse(this.c, x, y);
   }
   chute(to: number): void {
     this.x.sb_chute(this.c, to);

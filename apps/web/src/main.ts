@@ -166,7 +166,12 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
       }
       hud.root.classList.toggle("touch", input.touch);
       hud.root.classList.toggle("solo", h.mode === "solo");
-      put(hint, input.touch ? "Left thumb steers. Right thumb aims the chute." : "Mouse steers. Click to turn the chute.");
+      put(
+        hint,
+        input.touch
+          ? "Left thumb steers. Right thumb aims the chute."
+          : "WASD or arrows steer. Q and E turn the chute. Or point and click with the mouse.",
+      );
       if (playing) hud.update(h);
     }
     if (playing) {

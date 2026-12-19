@@ -21,15 +21,14 @@ interface Thumb {
 }
 
 /**
- * Steering and aiming. Mouse: drive toward the pointer, left and right buttons swing the chute. Keys: WASD or
- * arrows, Q and E (or Z and C). Touch: left thumb steers, right thumb aims.
+ * Steering and aiming. Keys: WASD or arrows, Q and E (or Z and C). Mouse: which way it is from the middle of the
+ * screen steers, left and right buttons swing the chute. Touch: left thumb steers, right thumb aims.
  */
 export class Input {
   chute = 4;
   playing = false;
   touch = matchMedia("(pointer: coarse)").matches;
   private readonly held = new Set<string>();
-  private mouse: [number, number] | null = null;
   private stick: Thumb | null = null;
   private aim: Thumb | null = null;
   private readonly core: Core;
@@ -50,7 +49,8 @@ export class Input {
       if (!this.playing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.code in KEYS) {
         this.held.add(e.code);
-        this.mouse = null;
+        // Now, not next frame: a quick tap can be over by then.
+        this.keys();
         e.preventDefault();
       } else if (e.repeat) return;
       else if (e.code === "KeyQ" || e.code === "KeyZ") this.swing(-1);
@@ -59,6 +59,10 @@ export class Input {
     });
     addEventListener("keyup", (e) => this.held.delete(e.code));
     addEventListener("blur", () => this.held.clear());
+    // Anywhere on the page, buttons and title included, so the core always knows where the cursor was left.
+    addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "touch") core.mouse(e.clientX, e.clientY);
+    });
     addEventListener("contextmenu", (e) => {
       if (this.playing) e.preventDefault();
     });
@@ -82,11 +86,7 @@ export class Input {
       }
     });
     pad.addEventListener("pointermove", (e) => {
-      if (!this.playing) return;
-      if (e.pointerType !== "touch") {
-        this.mouse = [e.clientX, e.clientY];
-        return;
-      }
+      if (!this.playing || e.pointerType !== "touch") return;
       if (e.pointerId === this.stick?.id) {
         const s = this.stick;
         let [dx, dy] = [e.clientX - s.x, e.clientY - s.y];
@@ -138,7 +138,6 @@ export class Input {
   reset(playing: boolean): void {
     this.playing = playing;
     this.held.clear();
-    this.mouse = null;
     this.stick = this.aim = null;
     this.rest(this.knobs.stick);
     this.rest(this.knobs.dial);
@@ -156,15 +155,17 @@ export class Input {
     this.set(this.chute + by);
   }
 
-  /** Once a frame: keys and the pointer steer for as long as they're there. */
-  frame(): void {
-    if (!this.playing) return;
+  private keys(): void {
     let [x, y] = [0, 0];
     for (const k of this.held) {
       x += KEYS[k]?.[0] ?? 0;
       y += KEYS[k]?.[1] ?? 0;
     }
-    if (x || y) this.core.steer(x, y);
-    else if (this.mouse) this.core.point(this.mouse[0] / innerWidth, this.mouse[1] / innerHeight);
+    this.core.steer(x, y);
+  }
+
+  /** Once a frame: keys steer, and keep the mouse from it, for as long as they're down. */
+  frame(): void {
+    if (this.playing && this.held.size) this.keys();
   }
 }
