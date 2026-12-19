@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "conleychaos-snowblower",
+  "main": "build/index.js",
+  "compatibility_date": "2026-08-01",
+  // The Rust Worker. worker-build must match the `worker` crate's version (Cargo.lock).
+  "build": { "command": "worker-build --release", "watch_dir": ["src", "../sim/src"] },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "snowblower.conleychaos.com", "custom_domain": true }],
+  // The web client (apps/web builds into ./public). Only the socket and the health check reach the Worker.
+  "assets": { "directory": "./public", "run_worker_first": ["/ws", "/healthz"] },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ARENA", "class_name": "Arena" },
+      { "name": "LOBBY", "class_name": "Lobby" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Arena", "Lobby"] }],
+  // Joins per address, so nobody can spin up arenas in a loop.
+  "ratelimits": [{ "name": "JOINS", "namespace_id": "41017", "simple": { "limit": 40, "period": 60 } }],
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
+}

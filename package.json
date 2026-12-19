@@ -1,0 +1,24 @@
+{
+  "name": "snowblower",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev:server": "mkdir -p crates/server/public && pnpm --filter @snowblower/server dev",
+    "dev:web": "pnpm --filter @snowblower/web dev",
+    "build": "pnpm --filter @snowblower/web build",
+    "deploy": "pnpm build && pnpm --filter @snowblower/server run deploy",
+    "lint": "eslint .",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "cargo test --release -p snowblower-sim -p snowblower-client",
+    "check": "cargo fmt --check && cargo clippy --workspace --exclude snowblower-server --all-targets -- -D warnings && cargo clippy -p snowblower-server --target wasm32-unknown-unknown -- -D warnings && pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "catalog:",
+    "eslint": "catalog:",
+    "globals": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:"
+  }
+}

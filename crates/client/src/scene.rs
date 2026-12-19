@@ -1,0 +1,731 @@
+//! Turns the game into something to draw: camera, light, machines, spray, labels and the minimap.
+
+use crate::fx::{Bit, Fx};
+use crate::game::{Game, Mode};
+use crate::math::{self, M4};
+use crate::net::Unit;
+use crate::snow::Snow;
+use snowblower_sim::config::*;
+use snowblower_sim::drive::{Body, cell_at, wrap};
+use snowblower_sim::maps::{MapDef, Raster};
+use snowblower_sim::wire;
+
+/// Floats in the uniform block; every field is a vec4 or a mat4, so GL and Metal agree on its layout.
+pub const UNIFORMS: usize = 176;
+/// Floats per instance: five vec4s.
+pub const INSTANCE: usize = 20;
+/// Floats per screen mark.
+pub const MARK: usize = 6;
+/// Size of a snow grid square, metres.
+pub const STEP: f32 = 0.5;
+/// Metres per unit of snow depth.
+pub const PILE: f32 = 0.1;
+pub const MINI: usize = 256;
+
+const TILT: f32 = 0.94;
+const FOV: f32 = 0.663;
+/// A machine's name tag, a fire, a zone.
+const M_PLAYER: f32 = 1.0;
+const M_FIRE: f32 = 2.0;
+const M_ZONE: f32 = 3.0;
+
+pub fn rgb(c: u32) -> [f32; 3] {
+    [(c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0]
+}
+
+#[derive(Clone, Copy)]
+struct Instance {
+    model: usize,
+    f: [f32; INSTANCE],
+}
+
+#[derive(Clone, Copy, Default)]
+struct Look {
+    chute: f32,
+    auger: f32,
+    /// Tier as drawn, easing up when one is earned.
+    size: f32,
+    sink: f32,
+    flash: f32,
+}
+
+pub struct Scene {
+    pub snow: Snow,
+    pub fx: Fx,
+    pub shake: f32,
+    /// Swell on each machine just after it levels up, 1 down to 0.
+    pub pop: [f32; SLOTS],
+    pub time: f32,
+    pub view: (f32, f32),
+    at: [f32; 2],
+    /// The machine being followed, which nothing should hide.
+    who: [f32; 2],
+    zoom: f32,
+    placed: bool,
+    warmth: f32,
+    vp: M4,
+    look: [Look; SLOTS],
+    props: Vec<Instance>,
+    pub uniforms: Vec<f32>,
+    pub instances: Vec<f32>,
+    /// Model, first instance, count.
+    pub batches: Vec<u32>,
+    pub marks: Vec<f32>,
+    pub mini: Vec<u8>,
+    pub mini_version: u32,
+    mini_at: f32,
+    /// Columns and rows of snow squares to draw.
+    pub patch: [u32; 2],
+    /// For the engine sound: speed, spray, tier, jam; each 0..1.
+    pub levels: [f32; 4],
+}
+
+impl Scene {
+    pub fn new(seed: u64) -> Self {
+        Self::sized(seed, Snow::new(), vec![255; MINI * MINI * 4])
+    }
+
+    /// A stand-in while the real one is borrowed.
+    pub fn empty() -> Self {
+        Self::sized(0, Snow::none(), Vec::new())
+    }
+
+    fn sized(seed: u64, snow: Snow, mini: Vec<u8>) -> Self {
+        Self {
+            snow,
+            fx: Fx::new(seed),
+            shake: 0.0,
+            pop: [0.0; SLOTS],
+            time: 0.0,
+            view: (16.0, 9.0),
+            at: [64.0, 64.0],
+            who: [64.0, 64.0],
+            zoom: 1.0,
+            placed: false,
+            warmth: 0.0,
+            vp: [0.0; 16],
+            look: [Look::default(); SLOTS],
+            props: Vec::new(),
+            uniforms: Vec::new(),
+            instances: Vec::new(),
+            batches: Vec::new(),
+            marks: Vec::new(),
+            mini,
+            mini_version: 0,
+            mini_at: 0.0,
+            patch: [0, 0],
+            levels: [0.0; 4],
+        }
+    }
+
+    pub fn enter(&mut self, map: &MapDef, _raster: &Raster) {
+        self.fx.clear();
+        self.placed = false;
+        self.pop = [0.0; SLOTS];
+        self.props.clear();
+        let names: Vec<&str> = crate::mesh::NAMES.to_vec();
+        for (n, s) in map.solids.iter().enumerate() {
+            let Some(model) = names.iter().position(|m| *m == s.k) else { continue };
+            let (cx, cy) = ((s.x + s.w / 2.0) as f32, (s.y + s.h / 2.0) as f32);
+            let quarter = std::f32::consts::FRAC_PI_2;
+            let (h, scale) = match &*s.k {
+                // Unit models, stretched over their footprint; their fronts face south.
+                "hedge" | "bench" | "block" | "planter" => {
+                    let turn = (s.f as f32 - 2.0) * quarter;
+                    (turn, if s.f % 2 == 1 { [s.h as f32, 1.0, s.w as f32] } else { [s.w as f32, 1.0, s.h as f32] })
+                }
+                // Long models, whose fronts are +x.
+                "car" | "truck" | "bus" => ((s.f as f32 - 1.0) * quarter, [1.0; 3]),
+                "hoop" => (if s.y < 64.0 { quarter } else { -quarter }, [1.0; 3]),
+                "pine" | "tree" => {
+                    let k = 0.85 + (n * 37 % 10) as f32 * 0.045;
+                    (n as f32 * 2.4, [k, k * 1.1, k])
+                }
+                _ => (0.0, [1.0; 3]),
+            };
+            let c = rgb(if s.c == 0 { 0xffffff } else { s.c });
+            let f = [
+                cx, 0.0, cy, h, scale[0], scale[1], scale[2], 0.0, c[0], c[1], c[2], 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0,
+                0.0, 0.0,
+            ];
+            self.props.push(Instance { model, f });
+        }
+    }
+
+    /// A finished zone throws confetti and steam.
+    pub fn celebrate(&mut self, map: &MapDef, zone: usize, colour: u32) {
+        let Some(z) = map.zones.get(zone) else { return };
+        let area: f64 = z.rects.iter().map(|r| r.w * r.h).sum();
+        let c = rgb(colour);
+        for r in &z.rects {
+            let n = (260.0 * r.w * r.h / area) as usize;
+            for k in 0..n {
+                let x = self.fx.rng.range(r.x, r.x + r.w) as f32;
+                let y = self.fx.rng.range(r.y, r.y + r.h) as f32;
+                let v = [self.fx.r(-1.5, 1.5), self.fx.r(5.0, 11.0), self.fx.r(-1.5, 1.5)];
+                let life = self.fx.r(0.9, 1.7);
+                let c = match k % 4 {
+                    0 => [1.0, 1.0, 1.0],
+                    1 => [1.0, 0.85, 0.35],
+                    _ => c,
+                };
+                let size = self.fx.r(0.12, 0.26);
+                self.fx.add(Bit {
+                    p: [x, 0.3, y],
+                    v,
+                    g: 11.0,
+                    drag: 0.7,
+                    life,
+                    size,
+                    grow: 0.6,
+                    c,
+                    a: 1.0,
+                    ..Bit::default()
+                });
+            }
+        }
+    }
+
+    /// The compass heading of a direction on screen, undoing the camera's tilt.
+    pub fn heading(dx: f64, dy: f64) -> Option<f64> {
+        (dx.hypot(dy) > 1e-6).then(|| (dy / TILT.sin() as f64).atan2(dx))
+    }
+
+    /// Where on the ground a point on the screen (0..1, y down) lies.
+    pub fn ground(&self, sx: f32, sy: f32) -> (f64, f64) {
+        let d = self.distance();
+        let (sin, cos) = TILT.sin_cos();
+        let t = (FOV / 2.0).tan();
+        let (nx, ny) = ((sx * 2.0 - 1.0) * t * self.aspect(), (1.0 - sy * 2.0) * t);
+        // View ray: forward (0, -sin, -cos) + right x nx + up (0, cos, -sin) x ny.
+        let (ry, rz) = (-sin + ny * cos, -cos - ny * sin);
+        let k = d * sin / (-ry).max(0.05);
+        ((self.at[0] + nx * k) as f64, (self.at[1] + d * cos + rz * k) as f64)
+    }
+
+    fn aspect(&self) -> f32 {
+        (self.view.0 / self.view.1.max(1.0)).clamp(0.3, 3.5)
+    }
+
+    /// Far enough that every shape of screen sees about the same amount of street.
+    fn distance(&self) -> f32 {
+        34.0 / self.aspect().sqrt() * self.zoom
+    }
+
+    pub fn frame(&mut self, g: &Game, dt: f32) {
+        self.time += dt;
+        let poses = self.poses(g);
+        self.camera(g, &poses, dt);
+        let (you, tick) = (g.you, g.snap.tick);
+        self.snow.frame(dt, &g.cells, you, |i| g.mine_until[i] > tick);
+        self.machines(g, &poses, dt);
+        self.fires(g, dt);
+        self.zones(g, dt);
+        self.fx.frame(dt);
+        self.flakes(g);
+        self.lay_out(g);
+        self.label(g, &poses);
+        self.mini_at -= dt;
+        if self.mini_at <= 0.0 {
+            self.mini_at = 0.1;
+            self.minimap(g, &poses);
+        }
+    }
+
+    fn poses(&self, g: &Game) -> Vec<(Unit, Body)> {
+        let mut out = Vec::new();
+        for (slot, t) in g.tracks.iter().enumerate() {
+            let Some(mut u) = t.at(g.clock.now) else { continue };
+            let mut b = Body { x: u.x, y: u.y, h: u.h, v: u.v };
+            if slot == g.you as usize && g.mode != Mode::Watch {
+                // Mine comes from prediction, and its state from the newest word.
+                u = g.unit(g.you).copied().unwrap_or(u);
+                b = g.own_pose();
+                u.chute = g.chute;
+                u.blow = g.own.blow.min(255.0) as u8;
+            }
+            out.push((u, b));
+        }
+        out
+    }
+
+    fn camera(&mut self, g: &Game, poses: &[(Unit, Body)], dt: f32) {
+        let (mut to, mut zoom, mut rate) = ([64.0, 64.0], 1.0, 9.0);
+        if let Some((u, b)) = poses.iter().find(|p| p.0.slot == g.you && g.mode != Mode::Watch) {
+            self.who = [b.x as f32, b.y as f32];
+            let ahead = b.v as f32 * 0.22;
+            to = [b.x as f32 + b.h.cos() as f32 * ahead, b.y as f32 + b.h.sin() as f32 * ahead];
+            zoom = 1.0 + 0.06 * u.tier as f32;
+            if (to[0] - self.at[0]).hypot(to[1] - self.at[1]) > 25.0 {
+                self.placed = false;
+            }
+        } else if let Some((_, b)) = poses.iter().max_by_key(|p| (p.0.score / 60, p.0.slot)) {
+            // Behind the title: drift after whoever's winning.
+            to = [b.x as f32, b.y as f32];
+            self.who = to;
+            zoom = 1.08;
+            rate = 0.7;
+        }
+        // Little of what's past the edge shows, except to the south, where the HUD would cover a machine.
+        to = [to[0].clamp(9.0, 119.0), to[1].clamp(9.0, 125.5)];
+        if !self.placed {
+            self.at = to;
+            self.zoom = zoom;
+            self.placed = !poses.is_empty();
+        }
+        let k = 1.0 - (-dt * rate).exp();
+        self.at = [self.at[0] + (to[0] - self.at[0]) * k, self.at[1] + (to[1] - self.at[1]) * k];
+        self.zoom += (zoom - self.zoom) * (1.0 - (-dt * 2.0).exp());
+        let sunny = if g.snap.sunny { 1.0 } else { 0.0 };
+        self.warmth += (sunny - self.warmth) * (1.0 - (-dt * 0.8).exp());
+        self.shake *= (-dt * 5.0).exp();
+        for p in &mut self.pop {
+            *p = (*p - dt * 1.6).max(0.0);
+        }
+    }
+
+    fn machines(&mut self, g: &Game, poses: &[(Unit, Body)], dt: f32) {
+        self.instances.clear();
+        self.levels = [0.0; 4];
+        let mut list: Vec<Instance> = Vec::with_capacity(self.props.len() + 32);
+        let r = self.distance() * self.aspect().max(1.0) * 0.62 + 10.0;
+        list.extend(self.props.iter().filter(|p| {
+            let (dx, dz) = (p.f[0] - self.at[0], p.f[2] - self.at[1]);
+            dx.abs() < r && dz.abs() < r
+        }));
+        for f in list.iter_mut().filter(|i| crate::mesh::NAMES[i.model] == "firepit") {
+            let near =
+                g.map.fires.iter().position(|p| (p.x as f32 - f.f[0]).abs() < 0.1 && (p.y as f32 - f.f[2]).abs() < 0.1);
+            let fill = near.and_then(|n| g.snap.fires.get(n)).map_or(0.0, |v| *v as f32 / 255.0);
+            f.f[14] = 1.0 - 0.6 * fill;
+        }
+        let by_name = |n: &str| crate::mesh::NAMES.iter().position(|m| *m == n).unwrap_or(0);
+        let (mound, aim) = (by_name("mound"), by_name("aim"));
+        for (u, b) in poses {
+            let slot = u.slot as usize;
+            let t = &g.rules.tiers[u.tier as usize];
+            let c = rgb(g.rules.colors[slot]);
+            let mine = u.slot == g.you;
+            let l = &mut self.look[slot];
+            let angle = g.rules.chute[u.chute as usize];
+            l.chute += wrap(angle - l.chute as f64) as f32 * (1.0 - (-dt * 16.0).exp());
+            let running = !matches!(u.status, wire::ST_STALL | wire::ST_BURIED) && !g.snap.over;
+            l.auger = (l.auger + if running { dt * 13.0 } else { 0.0 }) % std::f32::consts::TAU;
+            let sunk = if u.status == wire::ST_BURIED { 1.0 } else { 0.0 };
+            l.sink += (sunk - l.sink) * (1.0 - (-dt * 7.0).exp());
+            l.flash = if u.status == wire::ST_STALL {
+                0.35 + 0.35 * (self.time * 18.0).sin()
+            } else {
+                l.flash * (-dt * 9.0).exp()
+            };
+            l.size = 1.0;
+            let l = *l;
+            let pop = self.pop[slot];
+            let s = 1.0 + (pop * std::f32::consts::PI).sin() * 0.35;
+            let jitter = match u.status {
+                wire::ST_STALL => (self.time * 70.0).sin() * 0.05,
+                _ if running => (self.time * 42.0 + slot as f32).sin() * 0.008 * (1.0 + u.blow.min(60) as f32 * 0.03),
+                _ => 0.0,
+            };
+            let model = &g.models[u.tier as usize];
+            let alpha = if u.status == wire::ST_GHOST { 0.5 } else { 1.0 };
+            let (x, z) = (b.x as f32 + jitter, b.y as f32);
+            let y = -l.sink * 1.1;
+            list.push(Instance {
+                model: u.tier as usize,
+                f: [
+                    x,
+                    y + jitter,
+                    z,
+                    b.h as f32,
+                    s,
+                    s,
+                    s,
+                    l.chute,
+                    c[0],
+                    c[1],
+                    c[2],
+                    l.auger,
+                    l.flash + pop,
+                    alpha,
+                    1.0,
+                    0.0,
+                    model.pivot[0],
+                    0.0,
+                    model.pivot[1],
+                    model.pivot[2],
+                ],
+            });
+            if l.sink > 0.02 {
+                let k = l.sink * (0.7 + t.radius as f32 * 0.55);
+                list.push(Instance {
+                    model: mound,
+                    f: [
+                        x,
+                        0.0,
+                        z,
+                        slot as f32,
+                        k,
+                        k,
+                        k,
+                        0.0,
+                        1.0,
+                        1.0,
+                        1.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                        1.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                });
+            }
+            if mine && g.mode != Mode::Watch && running {
+                let a = b.h + g.rules.chute[g.chute as usize];
+                let (d, stopped) = self.reach(g, b, a, t.range);
+                let (ax, az) = (b.x + a.cos() * d, b.y + a.sin() * d);
+                let h = cell_at(ax, az).map_or(0.0, |i| self.snow.depth(i) * PILE);
+                let k = t.splash as f32 * (1.0 + 0.05 * (self.time * 5.0).sin());
+                let c = if stopped { [1.0, 1.0, 1.0] } else { c };
+                list.push(Instance {
+                    model: aim,
+                    f: [
+                        ax as f32,
+                        h + 0.14,
+                        az as f32,
+                        self.time * 0.6,
+                        k,
+                        1.0,
+                        k,
+                        0.0,
+                        c[0],
+                        c[1],
+                        c[2],
+                        0.0,
+                        0.0,
+                        1.0,
+                        1.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                });
+            }
+            if mine {
+                let top = t.speed as f32 * 1.15;
+                let blow = (u.blow as f32 / 40.0).min(1.0);
+                self.levels = [(b.v as f32 / top).min(1.0), blow, u.tier as f32 / 4.0, u.jam as f32 / 100.0];
+            }
+            self.spray(g, u, b, dt, running);
+        }
+        list.sort_by_key(|i| i.model);
+        self.batches.clear();
+        for (n, i) in list.iter().enumerate() {
+            self.instances.extend(i.f);
+            match self.batches.last_chunk_mut::<3>() {
+                Some([m, _, count]) if *m == i.model as u32 => *count += 1,
+                _ => self.batches.extend([i.model as u32, n as u32, 1]),
+            }
+        }
+    }
+
+    /// How far a throw gets before a building stops it.
+    fn reach(&self, g: &Game, b: &Body, a: f64, range: f64) -> (f64, bool) {
+        let mut d = 0.0;
+        while d < range {
+            let n = (d + 0.5).min(range);
+            match cell_at(b.x + a.cos() * n, b.y + a.sin() * n) {
+                Some(i) if !g.raster.tall[i] => d = n,
+                _ => return (d, true),
+            }
+        }
+        (d, false)
+    }
+
+    fn spray(&mut self, g: &Game, u: &Unit, b: &Body, dt: f32, running: bool) {
+        let far = (b.x as f32 - self.at[0]).hypot(b.y as f32 - self.at[1]) > self.distance() * 1.6;
+        if far {
+            return;
+        }
+        if u.status == wire::ST_STALL {
+            for _ in 0..self.fx.some(22.0, dt) {
+                let (vx, vz, life) = (self.fx.r(-0.5, 0.5), self.fx.r(-0.5, 0.5), self.fx.r(0.5, 1.0));
+                let p = [b.x as f32, 1.2, b.y as f32];
+                let c = [0.24, 0.26, 0.3];
+                self.fx.add(Bit {
+                    p,
+                    v: [vx, 2.2, vz],
+                    drag: 1.0,
+                    life,
+                    size: 0.3,
+                    grow: 3.0,
+                    c,
+                    a: 0.5,
+                    ..Bit::default()
+                });
+            }
+        }
+        if !running || u.blow == 0 {
+            return;
+        }
+        let t = &g.rules.tiers[u.tier as usize];
+        let model = &g.models[u.tier as usize];
+        let a0 = b.h + g.rules.chute[u.chute as usize];
+        let (dist, _) = self.reach(g, b, a0, t.range);
+        let time = (g.rules.flight_base + g.rules.flight_per_m * dist) as f32;
+        let tint = rgb(g.rules.colors[u.slot as usize]);
+        let white = |k: f32| [0.97 + (tint[0] - 0.97) * k, 0.98 + (tint[1] - 0.98) * k, 1.0 + (tint[2] - 1.0) * k];
+        let (hs, hc) = (b.h.sin() as f32, b.h.cos() as f32);
+        let (x, z) = (b.x as f32 + hc * model.pivot[0], b.y as f32 + hs * model.pivot[0]);
+        // A sheet of snow out of the chute.
+        let rate = 90.0 + (u.blow as f32).min(70.0) * 7.0;
+        for _ in 0..self.fx.some(rate, dt) {
+            let a = a0 as f32 + self.fx.r(-0.09, 0.09);
+            let d = dist as f32 * self.fx.r(0.82, 1.1);
+            let (out, up) = (model.spout[1], model.spout[0]);
+            let start = [x + a.cos() * out, up, z + a.sin() * out];
+            let end = [b.x as f32 + a.cos() * d, 0.3, b.y as f32 + a.sin() * d];
+            let life = time * self.fx.r(0.94, 1.1);
+            let g = 16.0;
+            let v =
+                [(end[0] - start[0]) / life, (end[1] - start[1]) / life + g * life / 2.0, (end[2] - start[2]) / life];
+            let size = self.fx.r(0.09, 0.25);
+            let c = white(self.fx.r(0.0, 0.32));
+            self.fx.add(Bit { p: start, v, g, life, size, grow: 1.7, c, a: 0.95, lands: true, ..Bit::default() });
+        }
+        // Powder kicked up where the blades bite.
+        for _ in 0..self.fx.some(26.0, dt) {
+            let side = self.fx.r(-0.5, 0.5) * t.width as f32;
+            let f = t.front as f32;
+            let p = [b.x as f32 + hc * f - hs * side, 0.35, b.y as f32 + hs * f + hc * side];
+            let v = [hc * 1.5 + self.fx.r(-1.0, 1.0), self.fx.r(0.6, 2.0), hs * 1.5 + self.fx.r(-1.0, 1.0)];
+            self.fx.add(Bit {
+                p,
+                v,
+                g: 4.0,
+                drag: 1.5,
+                life: 0.4,
+                size: 0.2,
+                grow: 2.0,
+                c: white(0.0),
+                a: 0.55,
+                ..Bit::default()
+            });
+        }
+    }
+
+    fn fires(&mut self, g: &Game, dt: f32) {
+        for f in &g.map.fires {
+            let (x, z) = (f.x as f32, f.y as f32);
+            for _ in 0..self.fx.some(9.0, dt) {
+                let p = [x + self.fx.r(-0.5, 0.5), 1.2, z + self.fx.r(-0.5, 0.5)];
+                let v = [self.fx.r(-0.5, 0.5), self.fx.r(1.8, 3.6), self.fx.r(-0.5, 0.5)];
+                let (c, life) = ([1.0, 0.62, 0.16], self.fx.r(0.5, 1.1));
+                self.fx.add(Bit { p, v, drag: 0.4, life, size: 0.1, grow: 0.3, c, a: 1.0, ..Bit::default() });
+            }
+            for _ in 0..self.fx.some(4.0, dt) {
+                let p = [x + self.fx.r(-0.4, 0.4), 1.9, z];
+                let v = [0.5, self.fx.r(1.2, 1.9), -0.3];
+                let c = [0.62, 0.62, 0.66];
+                self.fx.add(Bit { p, v, life: 1.8, size: 0.4, grow: 3.4, c, a: 0.16, ..Bit::default() });
+            }
+        }
+    }
+
+    /// Finished zones are heated, and steam.
+    fn zones(&mut self, g: &Game, dt: f32) {
+        for (z, s) in g.map.zones.iter().zip(&g.snap.zones) {
+            if s.state != 2 {
+                continue;
+            }
+            for r in &z.rects {
+                for _ in 0..self.fx.some((r.w * r.h) as f32 * 0.02, dt) {
+                    let (x, y) = (self.fx.rng.range(r.x, r.x + r.w) as f32, self.fx.rng.range(r.y, r.y + r.h) as f32);
+                    let v = [self.fx.r(-0.2, 0.4), self.fx.r(0.5, 1.0), 0.0];
+                    let c = [1.0, 1.0, 1.0];
+                    self.fx.add(Bit {
+                        p: [x, 0.1, y],
+                        v,
+                        life: 1.6,
+                        size: 0.5,
+                        grow: 2.4,
+                        c,
+                        a: 0.13,
+                        ..Bit::default()
+                    });
+                }
+            }
+        }
+    }
+
+    /// Falling snow, worked out from the clock rather than remembered.
+    fn flakes(&mut self, _g: &Game) {
+        let a = 0.75 * (1.0 - self.warmth);
+        if a < 0.02 {
+            return;
+        }
+        let d = self.distance();
+        let (w, h, dep) = (d * self.aspect().max(0.9) * 1.1, 9.0, d * 1.1);
+        for i in 0..150 {
+            let f = |k: f32| (i as f32 * k).fract();
+            let (a1, b1, c1) = (f(0.754_878), f(0.569_84), f(0.618_034));
+            let fall = (c1 - self.time * (0.12 + 0.07 * a1)).rem_euclid(1.0);
+            let wrap = |v: f32, centre: f32, size: f32| (v * size - centre).rem_euclid(size) - size / 2.0 + centre;
+            let x = wrap(a1 + self.time * 0.012, self.at[0], w) + (self.time * 0.9 + i as f32).sin() * 0.3;
+            let z = wrap(b1, self.at[1], dep);
+            let edge = (fall * 8.0).min((1.0 - fall) * 8.0).min(1.0);
+            self.fx.draw([x, fall * h, z], 0.055 + 0.05 * c1, [1.0; 3], a * edge);
+        }
+    }
+
+    fn lay_out(&mut self, g: &Game) {
+        let (sin, cos) = TILT.sin_cos();
+        let d = self.distance();
+        let a = self.aspect();
+        let wobble = [(self.time * 61.0).sin() * self.shake * 0.35, (self.time * 47.0).cos() * self.shake * 0.35];
+        let at = [self.at[0] + wobble[0], 0.0, self.at[1] + wobble[1]];
+        let eye = [at[0], d * sin, at[2] + d * cos];
+        let proj = math::perspective(FOV, a, 2.0, d * 2.2 + 30.0);
+        self.vp = math::mul(&proj, &math::look_at(eye, at, [0.0, 1.0, 0.0]));
+
+        // Late-morning light that climbs and warms when the sun comes out.
+        let w = self.warmth;
+        let sun = math::norm([-0.52, 0.78 + 0.25 * w, 0.42 - 0.1 * w]);
+        let r = d * a.max(1.0) * 0.52 + 6.0;
+        let texel = r * 2.0 / 2048.0;
+        let mid = [at[0], 0.0, at[2] - d * 0.1];
+        let mut light =
+            math::look_at([mid[0] + sun[0] * 70.0, sun[1] * 70.0, mid[2] + sun[2] * 70.0], mid, [0.0, 0.0, -1.0]);
+        // Whole texels only, or shadow edges crawl as the camera moves.
+        for k in [12, 13] {
+            light[k] = (light[k] / texel).round() * texel;
+        }
+        let light = math::mul(&math::ortho(r, r, 1.0, 160.0), &light);
+
+        // The snow squares in view, kept on the cell grid.
+        let (top, bottom) = (self.ground(0.0, 0.0), self.ground(0.0, 1.0));
+        let right = self.ground(1.0, 0.0);
+        let snap = |v: f64| (v as f32 / STEP).floor() * STEP;
+        let (x0, x1) = (snap(top.0 - 2.0).max(0.0), (right.0 as f32 + 2.0).min(128.0));
+        let (z0, z1) = (snap(top.1 - 2.0).max(0.0), (bottom.1 as f32 + 4.0).min(128.0));
+        self.patch = [((x1 - x0) / STEP).max(0.0).ceil() as u32, ((z1 - z0) / STEP).max(0.0).ceil() as u32];
+
+        let u = &mut self.uniforms;
+        u.clear();
+        u.extend(self.vp);
+        u.extend(light);
+        u.extend([eye[0], eye[1], eye[2], self.time]);
+        u.extend([sun[0], sun[1], sun[2], w]);
+        u.extend([x0, z0, STEP, self.patch[0] as f32]);
+        u.extend([self.who[0], self.who[1], proj[0], proj[5]]);
+        for z in 0..16usize {
+            let s = z.checked_sub(1).and_then(|z| g.snap.zones.get(z)).copied().unwrap_or_default();
+            let c = rgb(g.rules.colors[s.top as usize]);
+            u.extend([c[0], c[1], c[2], s.state as f32 + s.progress as f32 / 256.0]);
+        }
+        for s in 0..16 {
+            let c = rgb(g.rules.colors.get(s).copied().unwrap_or(0));
+            u.extend([c[0], c[1], c[2], (s == g.you as usize && s > 0) as u8 as f32]);
+        }
+    }
+
+    /// Where a point in the world is on screen, 0..1 with y down.
+    fn on_screen(&self, p: [f32; 3]) -> (f32, f32) {
+        let (x, y, _) = math::project(&self.vp, p);
+        (x * 0.5 + 0.5, 0.5 - y * 0.5)
+    }
+
+    fn label(&mut self, g: &Game, poses: &[(Unit, Body)]) {
+        self.marks.clear();
+        let inside = |x: f32, y: f32| (-0.02..1.02).contains(&x) && (-0.02..1.02).contains(&y);
+        for (u, b) in poses {
+            let up = 2.0 + g.rules.tiers[u.tier as usize].radius as f32 * 0.7;
+            let (x, y) = self.on_screen([b.x as f32, up, b.y as f32]);
+            if inside(x, y) {
+                let e = g.emotes[u.slot as usize];
+                let e = if e.1 > 0.0 { e.0 as f32 } else { 0.0 };
+                self.marks.extend([M_PLAYER, u.slot as f32, x, y, u.jam as f32 / 100.0, e]);
+            }
+        }
+        // The nearest fire, pinned to the edge of the screen when it's out of sight.
+        let away = |p: &snowblower_sim::maps::Point| (p.x as f32 - self.at[0]).hypot(p.y as f32 - self.at[1]);
+        if let Some((n, f)) = g.map.fires.iter().enumerate().min_by(|a, b| away(a.1).total_cmp(&away(b.1))) {
+            let (x, y) = self.on_screen([f.x as f32, 1.0, f.y as f32]);
+            if !inside(x, y) && g.mode != Mode::Watch {
+                let (dx, dy) = (x - 0.5, y - 0.5);
+                // Higher at the bottom, clear of the HUD.
+                let edge = if dy > 0.0 { 0.33 } else { 0.42 };
+                let side = 0.5 - 38.0 / self.view.0.max(200.0);
+                let k = (side / dx.abs().max(1e-3)).min(edge / dy.abs().max(1e-3));
+                let turn = (dy / self.aspect()).atan2(dx);
+                self.marks.extend([M_FIRE, n as f32, 0.5 + dx * k, 0.5 + dy * k, turn, 0.0]);
+            }
+        }
+        for (n, (z, s)) in g.map.zones.iter().zip(&g.snap.zones).enumerate() {
+            if s.state != 1 {
+                continue;
+            }
+            let r = z.rects.iter().fold((128.0f64, 128.0f64, 0.0f64, 0.0f64), |a, r| {
+                (a.0.min(r.x), a.1.min(r.y), a.2.max(r.x + r.w), a.3.max(r.y + r.h))
+            });
+            let (x, y) = self.on_screen([(r.0 + r.2) as f32 / 2.0, 1.0, (r.1 + r.3) as f32 / 2.0]);
+            if inside(x, y) {
+                self.marks.extend([M_ZONE, n as f32, x, y, s.progress as f32 / 255.0, s.top as f32]);
+            }
+        }
+    }
+
+    fn minimap(&mut self, g: &Game, poses: &[(Unit, Body)]) {
+        let colour = g.rules.colors.map(|c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+        for (i, px) in self.mini.chunks_exact_mut(4).enumerate() {
+            let v = g.cells[i];
+            let z = g.raster.zone[i] as usize;
+            let zone = z.checked_sub(1).and_then(|z| g.snap.zones.get(z));
+            let c = if g.raster.solid[i] {
+                [120, 132, 148]
+            } else if let Some(s) = zone.filter(|s| s.state == 2) {
+                colour[s.top as usize]
+            } else if v & 15 > 0 {
+                // A found zone shows its shape through the snow.
+                if zone.is_some_and(|s| s.state == 1) { [255, 214, 120] } else { [240, 245, 251] }
+            } else {
+                let c = colour[(v >> 4).min(14) as usize];
+                c.map(|c| (c as u16 * 2 / 3 + 78) as u8)
+            };
+            px.copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+        for f in &g.map.fires {
+            self.dot(f.x, f.y, 5.5, [255, 106, 19]);
+        }
+        for (u, b) in poses.iter().filter(|p| p.0.slot != g.you) {
+            self.dot(b.x, b.y, 4.5, colour[u.slot as usize]);
+        }
+        if let Some((u, b)) = poses.iter().find(|p| p.0.slot == g.you) {
+            self.dot(b.x, b.y, 8.0, colour[u.slot as usize]);
+        }
+        self.mini_version += 1;
+    }
+
+    fn dot(&mut self, x: f64, y: f64, r: f32, c: [u8; 3]) {
+        let (cx, cy) = ((x / CELL) as f32, (y / CELL) as f32);
+        let n = r as i32 + 1;
+        for dy in -n..=n {
+            for dx in -n..=n {
+                let (px, py) = (cx as i32 + dx, cy as i32 + dy);
+                let d = (dx as f32).hypot(dy as f32);
+                if d > r || px < 0 || py < 0 || px >= MINI as i32 || py >= MINI as i32 {
+                    continue;
+                }
+                let i = (py as usize * MINI + px as usize) * 4;
+                let c = if d > r - 2.0 { [35, 39, 46] } else { c };
+                self.mini[i..i + 3].copy_from_slice(&c);
+            }
+        }
+    }
+}

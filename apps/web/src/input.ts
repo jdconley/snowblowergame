@@ -1,0 +1,170 @@
+import type { Core } from "./core";
+
+const KEYS: Record<string, [number, number]> = {
+  KeyW: [0, -1],
+  ArrowUp: [0, -1],
+  KeyS: [0, 1],
+  ArrowDown: [0, 1],
+  KeyA: [-1, 0],
+  ArrowLeft: [-1, 0],
+  KeyD: [1, 0],
+  ArrowRight: [1, 0],
+};
+
+/** Finger travel before a thumb counts as pointing somewhere. */
+const DEAD = 10;
+
+interface Thumb {
+  id: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * Steering and aiming. Mouse: drive toward the pointer, left and right buttons swing the chute. Keys: WASD or
+ * arrows, Q and E (or Z and C). Touch: left thumb steers, right thumb aims.
+ */
+export class Input {
+  chute = 4;
+  playing = false;
+  touch = matchMedia("(pointer: coarse)").matches;
+  private readonly held = new Set<string>();
+  private mouse: [number, number] | null = null;
+  private stick: Thumb | null = null;
+  private aim: Thumb | null = null;
+  private readonly core: Core;
+  private readonly changed: () => void;
+  private readonly knobs: { stick: HTMLElement; dial: HTMLElement };
+
+  constructor(
+    core: Core,
+    pad: HTMLElement,
+    knobs: { stick: HTMLElement; dial: HTMLElement },
+    changed: () => void,
+    emote: (e: number) => void,
+  ) {
+    this.core = core;
+    this.knobs = knobs;
+    this.changed = changed;
+    addEventListener("keydown", (e) => {
+      if (!this.playing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.code in KEYS) {
+        this.held.add(e.code);
+        this.mouse = null;
+        e.preventDefault();
+      } else if (e.repeat) return;
+      else if (e.code === "KeyQ" || e.code === "KeyZ") this.swing(-1);
+      else if (e.code === "KeyE" || e.code === "KeyC") this.swing(1);
+      else if (/^Digit[1-4]$/.test(e.code)) emote(Number(e.code.slice(5)) - 1);
+    });
+    addEventListener("keyup", (e) => this.held.delete(e.code));
+    addEventListener("blur", () => this.held.clear());
+    addEventListener("contextmenu", (e) => {
+      if (this.playing) e.preventDefault();
+    });
+
+    pad.addEventListener("pointerdown", (e) => {
+      if (!this.playing) return;
+      if (e.pointerType !== "touch") {
+        if (e.button === 0) this.swing(-1);
+        else if (e.button === 2) this.swing(1);
+        return;
+      }
+      this.touch = true;
+      pad.setPointerCapture(e.pointerId);
+      const t = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      if (e.clientX < innerWidth / 2) {
+        this.stick = t;
+        this.place(knobs.stick, t);
+      } else {
+        this.aim = t;
+        this.place(knobs.dial, t);
+      }
+    });
+    pad.addEventListener("pointermove", (e) => {
+      if (!this.playing) return;
+      if (e.pointerType !== "touch") {
+        this.mouse = [e.clientX, e.clientY];
+        return;
+      }
+      if (e.pointerId === this.stick?.id) {
+        const s = this.stick;
+        let [dx, dy] = [e.clientX - s.x, e.clientY - s.y];
+        const d = Math.hypot(dx, dy);
+        if (d > DEAD) core.steer(dx, dy);
+        // The base trails a thumb that wanders, so a turn is always a short flick away.
+        const max = 46;
+        if (d > max) {
+          s.x += (dx / d) * (d - max);
+          s.y += (dy / d) * (d - max);
+          [dx, dy] = [(dx / d) * max, (dy / d) * max];
+          this.place(knobs.stick, s);
+        }
+        knobs.stick.style.setProperty("--dx", `${dx}px`);
+        knobs.stick.style.setProperty("--dy", `${dy}px`);
+      } else if (e.pointerId === this.aim?.id) {
+        const [dx, dy] = [e.clientX - this.aim.x, e.clientY - this.aim.y];
+        if (Math.hypot(dx, dy) > DEAD) {
+          // Straight up is straight ahead; the five stops fan out either side.
+          const a = Math.atan2(dx, -dy) / (Math.PI / 4);
+          this.set(Math.round(Math.max(-2, Math.min(2, a))) + 2);
+        }
+      }
+    });
+    const up = (e: PointerEvent): void => {
+      if (e.pointerId === this.stick?.id) {
+        this.stick = null;
+        this.rest(knobs.stick);
+      } else if (e.pointerId === this.aim?.id) {
+        this.aim = null;
+        this.rest(knobs.dial);
+      }
+    };
+    pad.addEventListener("pointerup", up);
+    pad.addEventListener("pointercancel", up);
+  }
+
+  private place(el: HTMLElement, t: Thumb): void {
+    el.style.left = `${t.x}px`;
+    el.style.top = `${t.y}px`;
+    el.classList.add("held");
+  }
+  private rest(el: HTMLElement): void {
+    el.removeAttribute("style");
+    el.classList.remove("held");
+  }
+
+  /** Starting or leaving a game: nothing is held any more. */
+  reset(playing: boolean): void {
+    this.playing = playing;
+    this.held.clear();
+    this.mouse = null;
+    this.stick = this.aim = null;
+    this.rest(this.knobs.stick);
+    this.rest(this.knobs.dial);
+    this.core.chute(this.chute);
+  }
+
+  private set(to: number): void {
+    const next = Math.max(0, Math.min(4, to));
+    if (next === this.chute) return;
+    this.chute = next;
+    this.core.chute(next);
+    this.changed();
+  }
+  swing(by: number): void {
+    this.set(this.chute + by);
+  }
+
+  /** Once a frame: keys and the pointer steer for as long as they're there. */
+  frame(): void {
+    if (!this.playing) return;
+    let [x, y] = [0, 0];
+    for (const k of this.held) {
+      x += KEYS[k]?.[0] ?? 0;
+      y += KEYS[k]?.[1] ?? 0;
+    }
+    if (x || y) this.core.steer(x, y);
+    else if (this.mouse) this.core.point(this.mouse[0] / innerWidth, this.mouse[1] / innerHeight);
+  }
+}
