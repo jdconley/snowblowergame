@@ -59,11 +59,38 @@ node scripts/probe.mjs --players 4 --seconds 10
 
 ## Ship it
 
+Merging to `main` ships:
+
+- **The app** (`.github/workflows/ios.yml`), when `apps/ios`, `crates/client` or `crates/sim` changed. It builds,
+  uploads to TestFlight and sends the build to the Internal group, with the commits since the last one as What to Test.
+  It uses the `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8` repository secrets, the App Store Connect key "Snowblower
+  CI". The key needs the Admin role to manage signing.
+- **The server and web game** (`.github/workflows/ci.yml`), once the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+  repository secrets exist. Until then that job does nothing.
+
+The app and the server share a wire format (`crates/sim/src/wire.rs`), and installed apps don't update at once. Keep the
+server able to talk to the last build.
+
+To send a build that's already uploaded to a TestFlight group:
+
+```bash
+gh workflow run ios.yml --ref main -f build=202612181817 -f group="Internal"
+```
+
+By hand, the server and web game:
+
 ```bash
 pnpm run deploy
 ```
 
-`apps/ios/scripts/testflight.sh` archives and uploads the app.
+And the app, signed with Xcode's account:
+
+```bash
+apps/ios/scripts/testflight.sh
+```
+
+`apps/ios/scripts/distribute.swift --status` lists the latest builds and where they are in review. Its header says how to
+give it the key.
 
 ## License
 

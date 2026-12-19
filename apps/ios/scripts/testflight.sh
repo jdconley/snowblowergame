@@ -1,5 +1,6 @@
 #!/bin/bash
 # Archives the Release build and uploads it to App Store Connect (TestFlight).
+# CI runs this on each push to main that changes the app (.github/workflows/ios.yml).
 #
 #   scripts/testflight.sh --dry-run   print every command, run nothing
 #   scripts/testflight.sh             bootstrap, archive, export + upload
@@ -19,7 +20,7 @@ DRY_RUN=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "usage: scripts/testflight.sh [--dry-run]" >&2; exit 64 ;;
   esac
 done

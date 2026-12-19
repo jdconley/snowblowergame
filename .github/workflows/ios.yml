@@ -1,0 +1,157 @@
+name: iOS
+
+# A push to main that changes the app (its shell or the Rust core inside it) uploads a build to
+# TestFlight. A pull request builds it unsigned. By hand, "Run workflow" on main uploads a fresh
+# build, or sends one that is already uploaded to a TestFlight group.
+on:
+  pull_request:
+    paths: &app
+      - apps/ios/**
+      - crates/client/**
+      - crates/sim/**
+      - Cargo.lock
+      - Cargo.toml
+      - .github/workflows/ios.yml
+  push:
+    branches: [main]
+    paths: *app
+  workflow_dispatch:
+    inputs:
+      group:
+        description: TestFlight group (an external group goes through beta app review)
+        type: string
+        default: Internal
+      build:
+        description: Send this already-uploaded build number instead of making a new one
+        type: string
+        default: ""
+      revoke_ci_certs:
+        description: First revoke every development certificate CI created (for "maximum number of certificates")
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # GitHub's image with Xcode 27, the version the app is built with on a Mac.
+  DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+  RUST: "1.94.1"
+
+defaults:
+  run:
+    working-directory: apps/ios
+
+jobs:
+  build:
+    name: Build
+    if: github.event_name == 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    concurrency:
+      group: ios-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Rust
+        run: rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-ios && rustup default "$RUST"
+      - run: scripts/bootstrap.sh
+      - name: Build Release (unsigned)
+        run: >
+          xcodebuild build -project Snowblower.xcodeproj -scheme Snowblower -configuration Release
+          -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Check the release scripts
+        run: |
+          scripts/testflight.sh --dry-run
+          scripts/distribute.swift --dry-run
+
+  testflight:
+    name: TestFlight
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    # The archive and upload take about 10 minutes; distributing waits up to 30 more for App Store
+    # Connect to process the build.
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: read # main's earlier runs, for where this build's changes start
+    concurrency:
+      group: testflight
+      cancel-in-progress: false
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0 # What to Test lists the commits since the last build
+      - name: App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ]; then
+            echo "::error title=TestFlight::ASC_KEY_ID, ASC_ISSUER_ID or ASC_KEY_P8 is unset. See README.md."
+            exit 1
+          fi
+          path="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          (umask 077; printenv ASC_KEY_P8 > "$path")
+          echo "ASC_KEY_PATH=$path" >> "$GITHUB_ENV"
+      # Where this build's changes start: main's last push that shipped. A run still waiting is
+      # dropped when a newer push lands, so its commits ride in this build.
+      - name: Commits since main's last good build
+        id: since
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          from=""
+          for sha in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow ios.yml --branch main --event push \
+              --status success --limit 20 --json headSha --jq '.[].headSha'); do
+            if [ "$sha" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+              from=$sha
+              break
+            fi
+          done
+          echo "from=${from:-$BEFORE}" >> "$GITHUB_OUTPUT"
+      - name: Free the certificate slots CI used up
+        if: inputs.revoke_ci_certs
+        run: scripts/certs.swift --revoke-api-created
+      - name: Rust
+        if: inputs.build == ''
+        run: rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-ios && rustup default "$RUST"
+      - name: Archive and upload
+        id: upload
+        if: inputs.build == ''
+        run: |
+          BUILD_NUMBER="$(date +%Y%m%d%H%M)"
+          export BUILD_NUMBER
+          echo "build=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          scripts/testflight.sh
+      # The archive minted a development certificate on this throwaway runner. Revoke it, pass or
+      # fail, so runs don't pile them up until the team hits Apple's limit.
+      - name: Revoke this runner's development certificate
+        if: always() && inputs.build == '' && env.ASC_KEY_PATH != ''
+        run: |
+          security find-certificate -a -c "Apple Development" -p |
+            awk -v dir="$RUNNER_TEMP" '/BEGIN CERTIFICATE/ { n++ } n { print > (dir "/devcert" n ".pem") }'
+          serials=()
+          for pem in "$RUNNER_TEMP"/devcert*.pem; do
+            [ -e "$pem" ] && serials+=("$(openssl x509 -noout -serial -in "$pem" | cut -d= -f2)")
+          done
+          if [ ${#serials[@]} -eq 0 ]; then echo "no development certificate on this runner"; exit 0; fi
+          scripts/certs.swift --revoke "${serials[@]}"
+      - name: Send it to the testers
+        env:
+          BUILD: ${{ inputs.build || steps.upload.outputs.build }}
+          GROUP: ${{ inputs.group || 'Internal' }}
+          FROM: ${{ steps.since.outputs.from }}
+        run: |
+          if [ -n "$FROM" ] && git cat-file -e "$FROM^{commit}" 2>/dev/null; then
+            scripts/distribute.swift --build "$BUILD" --group "$GROUP" --from "$FROM"
+          else
+            scripts/distribute.swift --build "$BUILD" --group "$GROUP"
+          fi
+      - name: Remove the key
+        if: always() && env.ASC_KEY_PATH != ''
+        run: rm -f "$ASC_KEY_PATH"
