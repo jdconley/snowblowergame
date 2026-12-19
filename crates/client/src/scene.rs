@@ -24,10 +24,23 @@ pub const MINI: usize = 256;
 
 const TILT: f32 = 0.94;
 const FOV: f32 = 0.663;
-/// A machine's name tag, a fire, a zone.
+/// Camera easing, per second, while it follows a player.
+const CHASE: f32 = 9.0;
+/// How far short of the edges of the map the camera stops, metres: west and east, then north. Little of what's past
+/// them shows.
+const SHORT: [f32; 2] = [9.0, 9.0];
+/// And while a mouse steers, when the machine has to stay by the middle of the screen.
+const MOUSE_SHORT: [f32; 2] = [3.0, 3.0];
+/// To the south it goes this far regardless, or the HUD would cover a machine.
+const SOUTH: f32 = 125.5;
+/// Least room between the side of the screen and a machine against the edge of the map, metres.
+const SIDE: f32 = 3.5;
+/// A machine's name tag, a fire, a zone, and where a mouse is steering.
 const M_PLAYER: f32 = 1.0;
 const M_FIRE: f32 = 2.0;
 const M_ZONE: f32 = 3.0;
+/// Only for shells that call `sb_mouse`.
+const M_HEADING: f32 = 4.0;
 
 pub fn rgb(c: u32) -> [f32; 3] {
     [(c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0]
@@ -61,6 +74,8 @@ pub struct Scene {
     /// The machine being followed, which nothing should hide.
     who: [f32; 2],
     zoom: f32,
+    /// 0..1: how firmly the camera holds the machine in the middle, for a mouse to steer round.
+    centred: f32,
     placed: bool,
     warmth: f32,
     vp: M4,
@@ -101,6 +116,7 @@ impl Scene {
             at: [64.0, 64.0],
             who: [64.0, 64.0],
             zoom: 1.0,
+            centred: 0.0,
             placed: false,
             warmth: 0.0,
             vp: [0.0; 16],
@@ -212,6 +228,11 @@ impl Scene {
         34.0 / self.aspect().sqrt() * self.zoom
     }
 
+    /// Metres of ground from the middle of the screen to its side, once the camera settles at `zoom`.
+    fn half_width(&self, zoom: f32) -> f32 {
+        34.0 * self.aspect().sqrt() * (FOV / 2.0).tan() * zoom
+    }
+
     pub fn frame(&mut self, g: &Game, dt: f32) {
         self.time += dt;
         let poses = self.poses(g);
@@ -250,10 +271,14 @@ impl Scene {
     }
 
     fn camera(&mut self, g: &Game, poses: &[(Unit, Body)], dt: f32) {
-        let (mut to, mut zoom, mut rate) = ([64.0, 64.0], 1.0, 9.0);
+        let (mut to, mut zoom, mut rate) = ([64.0, 64.0], 1.0, CHASE);
+        let hold = if g.mouse_steers() { 1.0 } else { 0.0 };
+        self.centred += (hold - self.centred) * (1.0 - (-dt * 4.0).exp());
+        let held = |free: f32, held: f32| free + (held - free) * self.centred;
         if let Some((u, b)) = poses.iter().find(|p| p.0.slot == g.you && g.mode != Mode::Watch) {
             self.who = [b.x as f32, b.y as f32];
-            let ahead = b.v as f32 * 0.22;
+            // Easing trails by speed / CHASE, so leading by that much cancels out.
+            let ahead = b.v as f32 * held(0.22, 1.0 / CHASE);
             to = [b.x as f32 + b.h.cos() as f32 * ahead, b.y as f32 + b.h.sin() as f32 * ahead];
             zoom = 1.0 + 0.06 * u.tier as f32;
             if (to[0] - self.at[0]).hypot(to[1] - self.at[1]) > 25.0 {
@@ -266,8 +291,11 @@ impl Scene {
             zoom = 1.08;
             rate = 0.7;
         }
-        // Little of what's past the edge shows, except to the south, where the HUD would cover a machine.
-        to = [to[0].clamp(9.0, 119.0), to[1].clamp(9.0, 125.5)];
+        // A narrow screen has to go nearer the sides to keep a machine on it.
+        let room = (self.half_width(zoom) - SIDE).max(0.0);
+        let [side, north] = std::array::from_fn(|i| held(SHORT[i], MOUSE_SHORT[i]));
+        let side = side.min(room);
+        to = [to[0].clamp(side, 128.0 - side), to[1].clamp(north, SOUTH)];
         if !self.placed {
             self.at = to;
             self.zoom = zoom;
@@ -652,6 +680,14 @@ impl Scene {
                 let e = if e.1 > 0.0 { e.0 as f32 } else { 0.0 };
                 self.marks.extend([M_PLAYER, u.slot as f32, x, y, u.jam as f32 / 100.0, e]);
             }
+        }
+        if let Some((u, b)) = poses.iter().find(|p| p.0.slot == g.you && g.mouse_steers() && !g.snap.over) {
+            // Just past the blades, on the side the mouse has asked for.
+            let (sin, cos) = g.want.sin_cos();
+            let out = g.rules.tiers[u.tier as usize].front + 1.1;
+            let (x, y) = self.on_screen([(b.x + cos * out) as f32, 0.0, (b.y + sin * out) as f32]);
+            let turn = (sin as f32 * TILT.sin()).atan2(cos as f32);
+            self.marks.extend([M_HEADING, u.slot as f32, x, y, turn, 0.0]);
         }
         // The nearest fire, pinned to the edge of the screen when it's out of sight.
         let away = |p: &snowblower_sim::maps::Point| (p.x as f32 - self.at[0]).hypot(p.y as f32 - self.at[1]);
