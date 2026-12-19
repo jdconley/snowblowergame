@@ -9,6 +9,7 @@ pub mod hud;
 pub mod math;
 pub mod mesh;
 pub mod net;
+pub mod pointer;
 pub mod scene;
 pub mod snow;
 

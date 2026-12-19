@@ -198,3 +198,99 @@ fn a_wide_screen_still_shows_little_past_the_edge() {
         assert!(looked[0] > 8.99 && looked[1] < 119.01, "{looked:?}");
     }
 }
+
+const VIEW: (f32, f32) = (1280.0, 720.0);
+
+/// A solo game whose player has just waved the mouse about and left it at `to` from the middle.
+fn with_mouse(to: (f32, f32)) -> Game {
+    let mut g = Game::new(8);
+    g.scene.view = VIEW;
+    g.pointer.moved(5.0, 5.0);
+    g.solo(12);
+    point(&mut g, to);
+    g
+}
+
+fn point(g: &mut Game, to: (f32, f32)) {
+    g.pointer.moved(VIEW.0 / 2.0 + to.0, VIEW.1 / 2.0 + to.1);
+}
+
+/// How far the machine is from the middle of the screen, metres.
+fn off_centre(g: &Game) -> f64 {
+    let (mid, b) = (g.scene.ground(0.5, 0.5), g.own_pose());
+    (b.x - mid.0).hypot(b.y - mid.1)
+}
+
+fn mark(g: &Game, kind: f32) -> Option<&[f32]> {
+    g.scene.marks.chunks(6).find(|m| m[0] == kind)
+}
+
+#[test]
+fn a_still_mouse_holds_its_heading_and_the_machine_stays_put() {
+    // Each way in turn, for long enough to run into that edge of the map and along it.
+    for to in [(300.0, 0.0), (-300.0, 0.0), (0.0, 300.0), (0.0, -300.0), (250.0, 120.0), (-60.0, -50.0)] {
+        let mut g = with_mouse(to);
+        g.frame(FRAME);
+        let want = g.want;
+        assert!((want - ((to.1 as f64 / 0.8076).atan2(to.0 as f64))).abs() < 0.01, "{to:?}: {want}");
+        let mut worst = 0.0f64;
+        for k in 0..60 * 24 {
+            g.frame(FRAME);
+            assert_eq!(g.want, want, "{to:?}, frame {k}");
+            if k > 120 && g.unit(g.you).is_some_and(|u| u.status == 0) {
+                worst = worst.max(off_centre(&g));
+            }
+        }
+        println!("{to:?}: at most {worst:.2} m from the middle");
+        assert!(worst < 4.0, "{to:?}: {worst}");
+        assert!(mark(&g, 4.0).is_some());
+    }
+}
+
+#[test]
+fn distance_from_the_middle_does_not_matter() {
+    let mut g = with_mouse((50.0, 40.0));
+    g.frame(FRAME);
+    let want = g.want;
+    point(&mut g, (500.0, 400.0));
+    g.frame(FRAME);
+    assert!((g.want - want).abs() < 1e-6);
+    // Through the middle: nothing to go on, so keep going.
+    point(&mut g, (-10.0, 5.0));
+    g.frame(FRAME);
+    assert!((g.want - want).abs() < 1e-6);
+}
+
+#[test]
+fn a_game_starts_the_way_the_machine_faces_until_the_mouse_moves() {
+    let mut g = with_mouse((-300.0, 200.0));
+    g.frame(FRAME);
+    g.solo(12);
+    while g.unit(g.you).is_none() {
+        g.frame(FRAME);
+    }
+    let facing = g.own.body.h;
+    for _ in 0..60 {
+        point(&mut g, (-300.0, 200.0));
+        g.frame(FRAME);
+        assert!((g.want - facing).abs() < 0.01, "{} {facing}", g.want);
+    }
+    assert!(!g.mouse_steers() && mark(&g, 4.0).is_none());
+    point(&mut g, (-290.0, 200.0));
+    g.frame(FRAME);
+    assert!(g.mouse_steers());
+}
+
+#[test]
+fn without_a_mouse_the_camera_leads_and_nothing_points() {
+    let mut g = Game::new(8);
+    g.scene.view = VIEW;
+    g.solo(12);
+    g.want = std::f64::consts::PI;
+    for _ in 0..60 * 20 {
+        g.frame(FRAME);
+        assert!(mark(&g, 4.0).is_none());
+        let mid = g.scene.ground(0.5, 0.5);
+        assert!(mid.0 > 8.99 && mid.0 < 119.01 && mid.1 > 8.99 && mid.1 < 125.51, "{mid:?}");
+    }
+}

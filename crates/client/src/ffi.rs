@@ -107,7 +107,7 @@ pub unsafe extern "C" fn sb_viewport(c: *mut Client, w: f32, h: f32) {
     unsafe { get(c) }.game.scene.view = (w, h);
 }
 
-/// Heads in a direction on the screen, y down.
+/// Heads in a direction on the screen, y down, and takes steering from the mouse.
 ///
 /// # Safety
 /// `c` from `sb_new`.
@@ -115,25 +115,20 @@ pub unsafe extern "C" fn sb_viewport(c: *mut Client, w: f32, h: f32) {
 pub unsafe extern "C" fn sb_steer(c: *mut Client, dx: f32, dy: f32) {
     // SAFETY: as documented.
     let g = &mut unsafe { get(c) }.game;
+    g.pointer.yield_to_other();
     if let Some(h) = Scene::heading(dx as f64, dy as f64) {
         g.want = h;
     }
 }
 
-/// Heads for a point on the screen, 0..1 with y down.
+/// The mouse has moved to here, in the viewport's units with y down. `pointer` decides when that steers.
 ///
 /// # Safety
 /// `c` from `sb_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sb_point(c: *mut Client, sx: f32, sy: f32) {
+pub unsafe extern "C" fn sb_mouse(c: *mut Client, x: f32, y: f32) {
     // SAFETY: as documented.
-    let g = &mut unsafe { get(c) }.game;
-    let (x, y) = g.scene.ground(sx, sy);
-    let b = g.own_pose();
-    let (dx, dy) = (x - b.x, y - b.y);
-    if dx.hypot(dy) > 0.7 {
-        g.want = dy.atan2(dx);
-    }
+    unsafe { get(c) }.game.pointer.moved(x, y);
 }
 
 /// Turns the chute to one of its five angles, left to right.

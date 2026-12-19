@@ -3,6 +3,7 @@
 use crate::hud::{Sound, Toast, ToastKind};
 use crate::mesh::{self, Model};
 use crate::net::{self, Binary, Clock, Snap, Text, Track, Unit};
+use crate::pointer::Pointer;
 use crate::scene::Scene;
 use snowblower_sim::arena::{Arena, Data, Out};
 use snowblower_sim::config::*;
@@ -60,6 +61,7 @@ pub struct Game {
     pub own: Own,
     pub want: f64,
     pub chute: u8,
+    pub pointer: Pointer,
     seq: u16,
     since: f64,
     pub out: Vec<Vec<u8>>,
@@ -100,6 +102,7 @@ impl Game {
             own: Own::default(),
             want: 0.0,
             chute: 4,
+            pointer: Pointer::default(),
             seq: 0,
             since: 0.0,
             out: Vec::new(),
@@ -131,6 +134,7 @@ impl Game {
         self.seed = self.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         let mut a = Arena::new("solo", self.seed);
         self.mode = mode;
+        self.pointer.reset();
         let hello = if mode == Mode::Watch {
             // A round already under way looks better than eight shovels at the edge.
             for _ in 0..TICK_HZ * 45 {
@@ -149,6 +153,7 @@ impl Game {
         self.out.clear();
         self.seq = 0;
         self.mode = Mode::Online;
+        self.pointer.reset();
         self.connected = false;
     }
 
@@ -204,6 +209,7 @@ impl Game {
         self.tracks = vec![Track::default(); SLOTS];
         self.mine_until.fill(0);
         self.own.ready = false;
+        self.pointer.round();
         self.scene.enter(&self.map, &self.raster);
     }
 
@@ -352,6 +358,10 @@ impl Game {
         self.own.pending.retain(|p| p.seq.wrapping_sub(m.ack) as i16 > 0);
         let was = self.own.body;
         let mut b = Body { x: m.x, y: m.y, h: m.h, v: m.v };
+        if !self.own.ready && self.pointer.waiting() {
+            // Set off the way the machine was put down, not the way the mouse pointed last round.
+            self.want = m.h;
+        }
         let mut prev = b;
         let pending = std::mem::take(&mut self.own.pending);
         for (k, p) in pending.iter().enumerate() {
@@ -435,6 +445,11 @@ impl Game {
         }
     }
 
+    /// Whether it's the mouse my machine is following.
+    pub fn mouse_steers(&self) -> bool {
+        self.mode != Mode::Watch && self.pointer.steering()
+    }
+
     /// Where to draw my machine this instant.
     pub fn own_pose(&self) -> Body {
         let (a, b, s) = (self.own.prev, self.own.body, self.own.slip);
@@ -450,6 +465,10 @@ impl Game {
     /// Chute angle the server last heard of, for my own machine's drawing use `chute`.
     pub fn frame(&mut self, dt: f64) {
         let dt = dt.clamp(0.0, 0.25);
+        self.pointer.frame(dt);
+        if let Some((dx, dy)) = self.pointer.direction(self.scene.view) {
+            self.want = Scene::heading(dx as f64, dy as f64).unwrap_or(self.want);
+        }
         self.since += dt;
         while self.since >= DT {
             self.since -= DT;

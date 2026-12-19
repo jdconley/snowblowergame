@@ -1,7 +1,7 @@
 import { Buf, Info, type Core, type Hud } from "./core";
 import { EMOTES, EMOTE_WORDS, el, icon, put, svg } from "./dom";
 
-const MARK = { Player: 1, Fire: 2, Zone: 3 } as const;
+const MARK = { Player: 1, Fire: 2, Zone: 3, Heading: 4 } as const;
 const fmt = new Intl.NumberFormat("en-US");
 const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
@@ -52,6 +52,8 @@ export class GameHud {
   private readonly tags = new Map<number, Tag>();
   private readonly zoneTags = new Map<number, HTMLElement>();
   private readonly fire = el("div", "fire", el("div", "arrow"), icon("fire"));
+  /** Which way the mouse is steering. */
+  private readonly heading = el("div", "heading", svg("0 0 24 24", ["M7 4l10 8-10 8", { class: "rim" }], ["M7 4l10 8-10 8"]));
   private lastToast = 0;
   private miniVersion = -1;
   private resultsRound = -1;
@@ -80,7 +82,7 @@ export class GameHud {
     this.time.append(icon("sun"), this.timeText);
     this.tier.append(el("div", "row", this.tierName, this.tierPips), el("div", "bar", this.xp));
     this.toasts.setAttribute("role", "status");
-    this.marks.append(this.fire);
+    this.marks.append(this.heading, this.fire);
     const corner = el(
       "div",
       "corner",
@@ -215,7 +217,7 @@ export class GameHud {
     const m = this.core.f32(Buf.Marks);
     const seen = new Set<number>();
     const zones = new Set<number>();
-    let fire = false;
+    let [fire, heading] = [false, false];
     const [w, h] = [innerWidth, innerHeight];
     for (let i = 0; i < m.length; i += 6) {
       const [kind = 0, id = 0, x = 0, y = 0, a = 0, b = 0] = m.subarray(i, i + 6);
@@ -235,6 +237,9 @@ export class GameHud {
         fire = true;
         this.fire.style.transform = at;
         this.fire.style.setProperty("--turn", `${a}rad`);
+      } else if (kind === MARK.Heading) {
+        heading = true;
+        this.heading.style.transform = `${at} rotate(${a.toFixed(3)}rad)`;
       } else if (kind === MARK.Zone) {
         zones.add(id);
         let tag = this.zoneTags.get(id);
@@ -248,6 +253,7 @@ export class GameHud {
       }
     }
     this.fire.hidden = !fire;
+    this.heading.hidden = !heading;
     for (const [id, t] of this.tags) {
       if (!seen.has(id)) {
         t.root.remove();
