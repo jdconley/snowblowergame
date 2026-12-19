@@ -1,0 +1,18 @@
+[package]
+name = "snowblower-tools"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "balance"
+path = "src/balance.rs"
+
+[dependencies]
+serde_json.workspace = true
+snowblower-sim.workspace = true
+
+[lints]
+workspace = true

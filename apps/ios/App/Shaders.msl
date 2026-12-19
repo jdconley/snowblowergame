@@ -1,0 +1,317 @@
+// The web client draws with the same maths: apps/web/src/shaders.ts. Change both together.
+#include <metal_stdlib>
+using namespace metal;
+
+struct Scene {
+    float4x4 viewProj;
+    float4x4 lightProj;
+    float4 eye;    // xyz, time
+    float4 sun;    // direction, warmth
+    float4 patchy; // x0, z0, step, columns
+    float4 focus;  // whoever's being followed: x, z; projection scale x and y
+    float4 zones[16]; // rgb, state + progress
+    float4 slots[16]; // rgb, 1 if me
+};
+struct Vertex {
+    short4 at;     // 1/128 m; w: part
+    char4 normal;  // w: tinted
+    uchar4 colour; // w: glow
+};
+struct Instance {
+    float4 a; // x, y, z, heading
+    float4 b; // scale, chute angle
+    float4 c; // tint, auger angle
+    float4 d; // flash, alpha, flame
+    float4 e; // chute x, -, auger x, auger y
+};
+struct Out {
+    float4 clip [[position]];
+    float3 normal;
+    float4 colour;
+    float3 world;
+    float4 shadow;
+    float2 look [[flat]];
+};
+
+constant float WORLD = 128.0;
+constant float PILE = 1.5;
+constexpr sampler smooth_(filter::linear, address::clamp_to_edge);
+constexpr sampler shadow_(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+
+// The core's matrices are for GL, whose depth runs -1..1.
+static float4 clip(float4 p) { return float4(p.xy, (p.z + p.w) * 0.5, p.w); }
+
+static float shade(float4 s, depth2d<float> map) {
+    float3 p = s.xyz / s.w * 0.5 + 0.5;
+    if (any(p.xy < 0.0) || any(p.xy > 1.0)) return 1.0;
+    float2 uv = float2(p.x, 1.0 - p.y);
+    float t = 1.0 / float(map.get_width());
+    float z = p.z - 0.0012;
+    return (map.sample_compare(shadow_, uv + float2(-t, -t), z) + map.sample_compare(shadow_, uv + float2(t, -t), z) +
+            map.sample_compare(shadow_, uv + float2(-t, t), z) + map.sample_compare(shadow_, uv + float2(t, t), z)) * 0.25;
+}
+static float3 lit(constant Scene &s, float3 albedo, float3 n, float shadow) {
+    float d = max(dot(n, s.sun.xyz), 0.0) * shadow;
+    float3 sky = mix(float3(0.50, 0.59, 0.74), float3(0.58, 0.62, 0.70), s.sun.w);
+    float3 low = float3(0.46, 0.50, 0.60);
+    float3 key = mix(float3(0.66, 0.58, 0.44), float3(0.86, 0.68, 0.38), s.sun.w);
+    float3 c = albedo * (mix(low, sky, n.y * 0.5 + 0.5) + key * d);
+    // Highlights roll off instead of clipping, so white roofs keep their shape.
+    float3 over = max(c - 0.78, 0.0);
+    return min(c, 0.78) + over / (1.0 + over * 3.2);
+}
+
+// MARK: The snow grid
+
+using Field = texture2d<float>;
+static int4 cell(Field snow, int2 c) { return int4(snow.read(uint2(clamp(c, 0, 255))) * 255.0 + 0.5); }
+static int zoneAt(Field snow, int2 c) { return cell(snow, c).a & 15; }
+// Past a zone's edge. Things standing in a zone don't count as edges.
+static bool outside(Field snow, int2 c, int z) {
+    int a = cell(snow, c).a;
+    return a < 128 && (a & 15) != z;
+}
+// Slot colours around a point, blended between cells so nothing shows the grid: rgb times weight, weight;
+// and how fresh the snow is.
+static float4 paint(constant Scene &s, Field snow, float2 at, thread float &fresh) {
+    float2 g = at * 2.0 - 0.5;
+    int2 b = int2(floor(g));
+    float2 f = smoothstep(0.0, 1.0, fract(g));
+    float4 sum = 0.0;
+    fresh = 0.0;
+    for (int i = 0; i < 4; i++) {
+        int2 o = int2(i & 1, i >> 1);
+        float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+        int4 t = cell(snow, b + o);
+        if (t.g > 0) sum += float4(s.slots[t.g & 15].rgb, 1.0) * w;
+        fresh += float(t.b) / 255.0 * w;
+    }
+    return sum;
+}
+// A line along the edge of a found or finished zone.
+static float4 border(constant Scene &s, Field snow, float2 at) {
+    int2 c = int2(floor(at * 2.0));
+    int z = zoneAt(snow, c);
+    float2 f = fract(at * 2.0);
+    float4 own = s.zones[z];
+    if (z == 0 || own.a < 1.0) return 0.0;
+    float d = 1.0;
+    if (outside(snow, c + int2(1, 0), z)) d = min(d, 1.0 - f.x);
+    if (outside(snow, c - int2(1, 0), z)) d = min(d, f.x);
+    if (outside(snow, c + int2(0, 1), z)) d = min(d, 1.0 - f.y);
+    if (outside(snow, c - int2(0, 1), z)) d = min(d, f.y);
+    float3 col = own.a >= 2.0 ? own.rgb : float3(1.0, 0.78, 0.17);
+    return float4(col, smoothstep(0.55, 0.35, d));
+}
+
+// MARK: Models
+
+static float3 spin(float3 p, float a) {
+    float s = sin(a), c = cos(a);
+    return float3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
+}
+
+vertex Out modelVertex(uint v [[vertex_id]], uint n [[instance_id]], const device Vertex *verts [[buffer(0)]],
+                       const device Instance *all [[buffer(1)]], constant Scene &s [[buffer(2)]],
+                       constant bool &casting [[buffer(3)]]) {
+    Vertex in = verts[v];
+    Instance i = all[n];
+    float time = s.eye.w;
+    float3 p = float3(in.at.xyz) / 128.0;
+    float3 nor = float3(in.normal.xyz) / 127.0;
+    switch (in.at.w) {
+    case 1:
+        p = spin(p - float3(i.e.x, 0, 0), i.b.w) + float3(i.e.x, 0, 0);
+        nor = spin(nor, i.b.w);
+        break;
+    case 2: {
+        float sn = sin(-i.c.w), cs = cos(i.c.w);
+        float2 q = p.xy - i.e.zw;
+        p.xy = float2(q.x * cs - q.y * sn, q.x * sn + q.y * cs) + i.e.zw;
+        nor.xy = float2(nor.x * cs - nor.y * sn, nor.x * sn + nor.y * cs);
+        break;
+    }
+    case 3:
+        p.y += sin(time * 13.0 + i.a.x) * 0.018;
+        break;
+    case 4: {
+        float w = sin(time * 9.0 + p.x * 5.0 + i.a.x) * 0.5 + sin(time * 14.0 + p.z * 6.0) * 0.5;
+        p.y = 0.2 + (p.y - 0.2) * i.d.z * (1.0 + 0.2 * w);
+        p.xz += w * 0.1 * p.y;
+        break;
+    }
+    default: break;
+    }
+    Out o;
+    o.world = spin(p * i.b.xyz, i.a.w) + i.a.xyz;
+    o.normal = spin(nor / i.b.xyz, i.a.w);
+    float4 c = float4(in.colour) / 255.0;
+    o.colour = float4(in.normal.w > 63 ? c.rgb * i.c.rgb : c.rgb, c.a);
+    o.look = i.d.xy;
+    o.shadow = s.lightProj * float4(o.world, 1.0);
+    o.clip = clip(casting ? o.shadow : s.viewProj * float4(o.world, 1.0));
+    return o;
+}
+
+// Anything tall goes see-through where it would hide the machine being followed: above `low`, fully open within
+// `near` of the line of sight and solid again by `wide`.
+bool opened(constant Scene &s, float3 world, float2 pixel, float low, float near, float wide) {
+    float3 to = float3(s.focus.x, 0.8, s.focus.y) - s.eye.xyz;
+    float far = length(to);
+    float3 ray = to / far;
+    float along = dot(world - s.eye.xyz, ray);
+    if (along > far - 0.6 || world.y < low) return false;
+    float open = 1.0 - smoothstep(near, wide, length(world - s.eye.xyz - ray * along));
+    const float bayer[16] = {0.03, 0.53, 0.16, 0.66, 0.78, 0.28, 0.91, 0.41, 0.22, 0.72, 0.09, 0.59, 0.97, 0.47, 0.84, 0.34};
+    return bayer[(int(pixel.y) & 3) * 4 + (int(pixel.x) & 3)] < open * 0.9;
+}
+
+fragment float4 modelFragment(Out in [[stage_in]], constant Scene &s [[buffer(2)]], depth2d<float> shadows [[texture(1)]]) {
+    // Protected machines are see-through: every other pixel, so nothing needs sorting.
+    if (in.look.y < 0.95 && ((int(in.clip.x) ^ int(in.clip.y)) & 1) == 1) discard_fragment();
+    // Trees and lamps; machines are all lower than this.
+    if (opened(s, in.world, in.clip.xy, 1.9, 1.5, 2.6)) discard_fragment();
+    float3 c = lit(s, in.colour.rgb, normalize(in.normal), shade(in.shadow, shadows));
+    c = mix(c, in.colour.rgb * 1.08, in.colour.a);
+    return float4(mix(c, float3(1.0), saturate(in.look.x) * 0.7), 1.0);
+}
+
+// MARK: The ground and the buildings
+
+vertex Out worldVertex(uint v [[vertex_id]], const device Vertex *verts [[buffer(0)]], constant Scene &s [[buffer(2)]],
+                       constant bool &casting [[buffer(3)]]) {
+    Vertex in = verts[v];
+    Out o;
+    o.world = float3(in.at.xyz) / 128.0;
+    o.normal = float3(in.normal.xyz) / 127.0;
+    o.colour = float4(in.colour) / 255.0;
+    o.look = float2(0.0, 1.0);
+    o.shadow = s.lightProj * float4(o.world, 1.0);
+    o.clip = clip(casting ? o.shadow : s.viewProj * float4(o.world, 1.0));
+    return o;
+}
+
+fragment float4 wallFragment(Out in [[stage_in]], constant Scene &s [[buffer(2)]], depth2d<float> shadows [[texture(1)]]) {
+    if (opened(s, in.world, in.clip.xy, 0.15, 2.2, 3.8)) discard_fragment();
+    float3 c = lit(s, in.colour.rgb, normalize(in.normal), shade(in.shadow, shadows));
+    return float4(mix(c, in.colour.rgb * 1.08, in.colour.a), 1.0);
+}
+
+fragment float4 groundFragment(Out in [[stage_in]], constant Scene &s [[buffer(2)]], Field snow [[texture(0)]],
+                               depth2d<float> shadows [[texture(1)]]) {
+    float3 c = in.colour.rgb;
+    float2 at = in.world.xz;
+    // Whose ground this is, blended between cells so paths have soft edges.
+    float fresh;
+    float4 p = paint(s, snow, at, fresh);
+    if (p.a > 0.0) c = mix(c, p.rgb / p.a, p.a * 0.40);
+    int z = zoneAt(snow, int2(floor(at * 2.0)));
+    float4 zone = s.zones[z];
+    if (z > 0 && zone.a >= 2.0) {
+        float wave = 0.5 + 0.5 * sin(s.eye.w * 2.2 - (at.x + at.y) * 0.9);
+        c = mix(c, zone.rgb, 0.62) + zone.rgb * wave * 0.12;
+    }
+    float4 line = border(s, snow, at);
+    c = mix(c, line.rgb, line.a * 0.9);
+    // Floors under buildings stay light, so a machine behind one reads through it.
+    float sun = shade(in.shadow, shadows);
+    if (cell(snow, int2(floor(at * 2.0))).a >= 128) sun = max(sun, 0.75);
+    return float4(lit(s, c, float3(0, 1, 0), sun), 1.0);
+}
+
+// MARK: The snow
+
+struct SnowOut {
+    float4 clip [[position]];
+    float3 world;
+    float4 shadow;
+};
+
+vertex SnowOut snowVertex(uint v [[vertex_id]], constant Scene &s [[buffer(2)]], Field snow [[texture(0)]]) {
+    uint k = v % 6, q = v / 6, cols = uint(s.patchy.w);
+    float2 corner = float2(k == 1 || k == 4 || k == 5, k == 2 || k == 3 || k == 5);
+    float2 at = s.patchy.xy + (float2(q % cols, q / cols) + corner) * s.patchy.z;
+    SnowOut o;
+    o.world = float3(at.x, snow.sample(smooth_, at / WORLD, level(0)).r * PILE, at.y);
+    o.shadow = s.lightProj * float4(o.world, 1.0);
+    o.clip = clip(s.viewProj * float4(o.world, 1.0));
+    return o;
+}
+
+static float hash(float2 p) {
+    float3 q = fract(float3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+static float noise(float2 p) {
+    float2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + float2(1, 0)), f.x), mix(hash(i + float2(0, 1)), hash(i + float2(1, 1)), f.x), f.y);
+}
+static float depthAt(Field snow, float2 at) { return snow.sample(smooth_, at / WORLD, level(0)).r * PILE; }
+// Four taps, so the grid underneath doesn't show.
+static float soft(Field snow, float2 at, float o) {
+    return (depthAt(snow, at + float2(o, o)) + depthAt(snow, at + float2(-o, o)) + depthAt(snow, at + float2(o, -o)) +
+            depthAt(snow, at + float2(-o, -o))) * 0.25;
+}
+
+fragment float4 snowFragment(SnowOut in [[stage_in]], constant Scene &s [[buffer(2)]], Field snow [[texture(0)]],
+                             depth2d<float> shadows [[texture(1)]]) {
+    float2 at = in.world.xz;
+    float lump = noise(at * 2.3) * 0.6 + noise(at * 6.1) * 0.4;
+    float h = soft(snow, at, 0.27);
+    if (h + (lump - 0.5) * 0.07 < 0.075) discard_fragment();
+    const float e = 0.45;
+    float2 slope = float2(soft(snow, at + float2(e, 0), 0.5) - soft(snow, at - float2(e, 0), 0.5),
+                          soft(snow, at + float2(0, e), 0.5) - soft(snow, at - float2(0, e), 0.5)) / (2.0 * e);
+    slope += float2(noise(at * 3.1) - noise(at * 3.1 + float2(0.7, 0)), noise(at * 3.1 + 9.0) - noise(at * 3.1 + float2(9.0, 9.7))) * 0.2;
+    float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
+    float3 c = float3(0.90, 0.925, 0.955);
+    // Thrown snow carries a hint of whoever threw it, and sparkles while it's fresh.
+    float fresh;
+    float4 p = paint(s, snow, at, fresh);
+    if (p.a > 0.0) c = mix(c, p.rgb / p.a, p.a * (0.07 + 0.33 * fresh));
+    float bank = saturate((depthAt(snow, at) - h) * 2.2 + 0.5);
+    c *= mix(0.86, 1.05, bank);
+    float3 col = lit(s, c, n, shade(in.shadow, shadows));
+    float2 grain = floor(at * 22.0);
+    float spark = step(0.985, hash(grain)) * (0.5 + 0.5 * sin(s.eye.w * 5.0 + hash(grain + 3.0) * 40.0));
+    col += spark * (0.18 + fresh * 0.7);
+    float4 line = border(s, snow, at);
+    col = mix(col, line.rgb, line.a * 0.85);
+    int z = zoneAt(snow, int2(floor(at * 2.0)));
+    if (z > 0 && s.zones[z].a >= 1.0) col = mix(col, float3(1.0, 0.82, 0.35), 0.07);
+    return float4(col, 1.0);
+}
+
+// MARK: Particles
+
+struct Bit {
+    float4 at; // xyz, size
+    float4 colour;
+};
+struct BitOut {
+    float4 clip [[position]];
+    float4 colour;
+    float2 at;
+};
+
+vertex BitOut bitVertex(uint v [[vertex_id]], uint n [[instance_id]], const device Bit *bits [[buffer(1)]],
+                        constant Scene &s [[buffer(2)]]) {
+    Bit b = bits[n];
+    BitOut o;
+    o.at = float2(v == 1 || v > 3, v == 2 || v == 3 || v == 5) * 2.0 - 1.0;
+    o.colour = b.colour;
+    float4 p = s.viewProj * float4(b.at.xyz, 1.0);
+    p.xy += o.at * b.at.w * s.focus.zw;
+    o.clip = clip(p);
+    return o;
+}
+
+fragment float4 bitFragment(BitOut in [[stage_in]]) {
+    float r = dot(in.at, in.at);
+    if (r > 1.0) discard_fragment();
+    float3 c = in.colour.rgb * mix(0.84, 1.0, in.at.y * 0.5 + 0.5);
+    float a = in.colour.a * smoothstep(1.0, 0.45, r);
+    return float4(c * a, a);
+}

@@ -1,0 +1,23 @@
+packages:
+  - apps/*
+  - crates/server
+
+# Refuse any package version published less than 7 days ago (same rule as Pounce).
+minimumReleaseAge: 10080
+
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
+
+# wrangler must be recent enough for the `worker` crate: 0.9 calls tracing APIs that 4.116's runtime lacks.
+catalog:
+  "@eslint/js": "10.0.1"
+  "@fontsource-variable/overpass": "5.3.1"
+  "@types/node": "25.5.2"
+  "eslint": "10.2.0"
+  "globals": "17.4.0"
+  "typescript": "6.0.2"
+  "typescript-eslint": "8.58.1"
+  "vite": "8.3.6"
+  "vitest": "4.1.12"
+  "wrangler": "4.173.1"

@@ -1,0 +1,23 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.env
+.env.*
+.DS_Store
+*.log
+
+# Rust
+target/
+
+# Built by `pnpm build`: the web client, shipped as the Worker's assets
+crates/server/public/
+apps/web/src/generated/
+
+# Xcode
+apps/ios/*.xcodeproj/
+xcuserdata/
+DerivedData/
+*.xcuserstate
+build/
+.build/

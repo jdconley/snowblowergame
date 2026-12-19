@@ -1,0 +1,96 @@
+use snowblower_sim::arena::*;
+use snowblower_sim::config::*;
+use snowblower_sim::wire;
+
+fn bin(out: &[Out], to: ConnId) -> Vec<&Vec<u8>> {
+    out.iter()
+        .filter(|o| o.to.is_none() || o.to == Some(to))
+        .filter_map(|o| if let Data::Binary(b) = &o.data { Some(b) } else { None })
+        .collect()
+}
+
+#[test]
+fn people_replace_bots_and_a_full_arena_says_no() {
+    let mut a = Arena::new("t", 1);
+    assert_eq!(a.world.count(), FILL);
+    for i in 0..MAX_PLAYERS as u32 {
+        assert!(a.connect(i, i as u16, None).is_some(), "person {i}");
+        assert_eq!(a.world.count(), FILL.max(i as usize + 1));
+    }
+    assert!(a.connect(99, 1, None).is_none());
+    assert!(a.world.players.iter().flatten().all(|p| !p.bot));
+}
+
+#[test]
+fn a_dropped_player_comes_back_to_their_machine() {
+    let mut a = Arena::new("t", 2);
+    let out = a.connect(1, 5, None).unwrap();
+    let Data::Text(t) = &out[0].data else { panic!() };
+    let v: serde_json::Value = serde_json::from_str(t).unwrap();
+    let (slot, token) = (v["you"].as_u64().unwrap() as usize, v["resume"].as_str().unwrap().to_string());
+    a.world.players[slot].as_mut().unwrap().score = 321.0;
+    a.disconnect(1);
+    for _ in 0..100 {
+        a.tick();
+    }
+    let out = a.connect(2, 5, Some(&token)).unwrap();
+    let Data::Text(t) = &out[0].data else { panic!() };
+    assert_eq!(serde_json::from_str::<serde_json::Value>(t).unwrap()["you"], slot as u64);
+    assert!(a.world.players[slot].as_ref().unwrap().score >= 321.0);
+    // The old token is spent, and a stranger's doesn't work.
+    a.disconnect(2);
+    assert_eq!(a.connect(3, 5, Some(&token)).map(|_| a.people()), Some(2));
+    // Nobody comes back: the machine goes.
+    a.disconnect(3);
+    for _ in 0..20 * 21 {
+        a.tick();
+    }
+    assert_eq!(a.people(), 0);
+    assert_eq!(a.world.count(), FILL);
+}
+
+#[test]
+fn inputs_apply_one_a_tick_and_are_acknowledged() {
+    let mut a = Arena::new("t", 3);
+    a.connect(1, 0, None).unwrap();
+    for s in 1..=3u16 {
+        a.message(1, &wire::input_msg(s, 0.5, 1));
+    }
+    for s in 1..=3u16 {
+        let out = a.tick();
+        let snap = *bin(&out, 1).last().unwrap();
+        assert_eq!(snap[0], wire::S_SNAP);
+        assert_eq!(u16::from_le_bytes([snap[10], snap[11]]), s);
+    }
+    // Junk is ignored.
+    a.message(1, &[]);
+    a.message(1, &[1, 2]);
+    a.message(1, &[1, 0, 0, 0, 0, 9]);
+    a.message(1, &[2, 200]);
+    a.tick();
+}
+
+#[test]
+fn someone_who_walks_away_is_let_go() {
+    let mut a = Arena::new("t", 4);
+    a.connect(1, 0, None).unwrap();
+    let closed = (0..20 * 125).any(|s| {
+        a.message(1, &wire::input_msg(s as u16, 0.0, 0));
+        a.tick().iter().any(|o| o.data == Data::Close("idle"))
+    });
+    assert!(closed);
+}
+
+#[test]
+fn a_snapshot_stays_small() {
+    let mut a = Arena::new("t", 5);
+    a.connect(1, 0, None).unwrap();
+    let (mut total, mut n) = (0, 0);
+    for _ in 0..20 * 120 {
+        let out = a.tick();
+        total += bin(&out, 1).iter().filter(|b| b[0] == wire::S_SNAP).map(|b| b.len()).sum::<usize>();
+        n += 1;
+    }
+    let mean = total / n;
+    assert!(mean < 1200, "{mean} bytes a tick");
+}
