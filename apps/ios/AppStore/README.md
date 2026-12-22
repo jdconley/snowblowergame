@@ -22,6 +22,14 @@ Apple doesn't allow prices in the name, subtitle, screenshots or previews, so "f
 
 ## Screenshots and the preview video
 
-The app plays itself for the camera: `-demo solo -seed 82` is a win on The Courtyards and `-seed 61` a win on MegaMart,
-the same way every time. `capture.sh` records both rounds in a simulator, sound included, and `cut.sh` makes the preview
-and the screenshots from them.
+The app plays itself for the camera. In a debug build, `-demo solo -seed 82` is a win on The Courtyards and `-seed 61` a
+win on MegaMart, the same way every time as long as the simulator has no saved career. The tools are in `media/`:
+
+1. `record.sh <simulator> <dir> p82 82 160` and `... p61 61 126` film both rounds on an iPhone 17 Pro held sideways.
+   Use `t82` and `t61` on a 13" iPad.
+2. `make.sh <dir>` cuts both previews (28.5 seconds, on the beat of the music in `music.swift`) and the screenshots.
+3. `upload.py shots APP_IPHONE_61 iphone/*.jpg`, `upload.py preview IPHONE_61 <dir>/preview-iphone.mp4 00:00:02:00`, and
+   the same with `APP_IPAD_PRO_3GEN_129` and `IPAD_PRO_3GEN_129`, put them on the listing. They need `ASC_KEY_ID`,
+   `ASC_ISSUER_ID` and `ASC_KEY_PATH`. For a later version, change the localization ID at the top.
+
+The previews are too big for the repo; the uploaded copies are in App Store Connect.

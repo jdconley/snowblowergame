@@ -8,6 +8,7 @@ on:
   pull_request:
     paths: &app
       - apps/ios/**
+      - "!apps/ios/AppStore/**"
       - apps/web/public/resort.webp
       - crates/client/**
       - crates/sim/**
