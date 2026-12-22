@@ -13,13 +13,6 @@ struct HudView: View {
         let portrait = height == .regular && !big
         ZStack {
             if let hud = game.hud {
-                // Pressure closes in from the edges.
-                RadialGradient(colors: [.clear, .redSign.opacity(0.75)], center: .center, startRadius: 180, endRadius: 560)
-                    .opacity((hud.me?.status == 1 ? 1 : hud.me?.jam ?? 0) * 0.9)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-
                 VStack(alignment: .leading, spacing: 7) {
                     Board(hud: hud, rows: big ? 5 : 4).frame(width: big ? 250 : 200).allowsHitTesting(false)
                     HStack(spacing: 6) {
@@ -74,14 +67,25 @@ struct HudView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .animation(.snappy(duration: 0.25, extraBounce: 0.15), value: game.news.map(\.id))
 
-                if hud.over, !hud.results.isEmpty {
-                    Color.asphalt.opacity(0.64)
-                        .padding(.horizontal, -8)
-                        .padding(.vertical, height == .compact ? -10 : -4)
-                        .ignoresSafeArea()
+            }
+        }
+        .modifier(Inset(short: height == .compact))
+        // Pressure closes in from the edges.
+        .background {
+            RadialGradient(colors: [.clear, .redSign.opacity(0.75)], center: .center, startRadius: 180, endRadius: 560)
+                .opacity((game.hud?.me?.status == 1 ? 1 : game.hud?.me?.jam ?? 0) * 0.9)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .overlay {
+            ZStack {
+                if let hud = game.hud, hud.over, !hud.results.isEmpty {
+                    Color.asphalt.opacity(0.64).ignoresSafeArea()
                     Results(hud: hud, short: height == .compact, leave: game.leave)
+                        .modifier(Inset(short: height == .compact))
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
-                } else if hud.over, !game.waiting {
+                } else if let hud = game.hud, hud.over, !game.waiting {
                     Text("Next round in \(hud.left)").font(.sign(21, 900))
                         .padding(.horizontal, 24).padding(.vertical, 16)
                         .sign(.yellowSign, line: .asphalt)
@@ -92,11 +96,15 @@ struct HudView: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, height == .compact ? 10 : 4)
         .animation(.snappy(duration: 0.3), value: game.hud?.over)
         .animation(.snappy(duration: 0.2), value: faces)
     }
+}
+
+/// Keeps the HUD off the screen's edges. Layers that fill the screen sit outside it.
+private struct Inset: ViewModifier {
+    var short: Bool
+    func body(content: Content) -> some View { content.padding(.horizontal, 8).padding(.vertical, short ? 10 : 4) }
 }
 
 private struct StrategyButton: View {

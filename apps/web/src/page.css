@@ -1,0 +1,19 @@
+/* The privacy and support pages. */
+@import "@fontsource-variable/overpass";
+:root {
+  font: 500 18px/1.55 "Overpass Variable", system-ui, sans-serif;
+  color: #092751;
+  background: #e6f1fa;
+}
+* { box-sizing: border-box }
+body { margin: 0 auto; max-width: 720px; padding: 28px 22px 64px }
+header { display: flex; align-items: center; gap: 22px }
+header img { display: block; width: 132px; height: auto }
+nav { display: flex; flex-wrap: wrap; gap: 4px 20px; font-weight: 800 }
+a { color: #0b5fc0; text-underline-offset: 3px }
+a:focus-visible { outline: 3px solid #092751; outline-offset: 3px }
+h1 { font-size: 40px; line-height: 1.1; font-weight: 900; margin: 40px 0 8px; text-wrap: balance }
+h2 { font-size: 23px; line-height: 1.2; font-weight: 900; margin: 34px 0 6px }
+p, ul { margin: 0 0 14px; text-wrap: pretty }
+ul { padding-left: 22px }
+footer { margin-top: 48px; padding-top: 18px; border-top: 2px solid #bdd7ef; font-size: 16px }

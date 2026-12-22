@@ -37,6 +37,7 @@ final class Core {
         }
     }
     func mode(_ m: Mode, name: Int = 0) { sb_mode(c, m.rawValue, UInt32(name)) }
+    func demo(name: Int, seed: Int) { sb_demo(c, UInt32(name), UInt32(truncatingIfNeeded: seed)) }
     func restore(_ save: String) {
         guard !save.isEmpty else { return }
         Array(save.utf8).withUnsafeBufferPointer { sb_restore(c, $0.baseAddress, $0.count) }
