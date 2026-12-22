@@ -72,7 +72,8 @@ struct HudView: View {
         .modifier(Inset(short: height == .compact))
         // Pressure closes in from the edges.
         .background {
-            RadialGradient(colors: [.clear, .redSign.opacity(0.75)], center: .center, startRadius: 180, endRadius: 560)
+            RadialGradient(colors: [.clear, .redSign.opacity(0.75)], center: .center,
+                           startRadius: big ? 420 : 180, endRadius: big ? 1150 : 560)
                 .opacity((game.hud?.me?.status == 1 ? 1 : game.hud?.me?.jam ?? 0) * 0.9)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
