@@ -18,7 +18,7 @@ final class Net {
     private static let tries = 6
 
     /// `-server ws://localhost:8787` plays somewhere else.
-    static let server = UserDefaults.standard.string(forKey: "server") ?? "wss://snowblower.conleychaos.com"
+    static let server = UserDefaults.standard.string(forKey: "server") ?? "wss://plowdown.conleychaos.com"
     static var site: String { server.replacing("ws", with: "http", maxReplacements: 1) }
 
     func join(name: Int) {

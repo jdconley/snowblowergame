@@ -31,6 +31,9 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.25), value: game.playing)
+        #if DEBUG
+        .overlay { if game.slate { Color(hex: 0xFF00FF).ignoresSafeArea() } }
+        #endif
         .font(.sign(15))
         .foregroundStyle(Color.asphalt)
         // Signs are laid out like signs; text doesn't reflow them.

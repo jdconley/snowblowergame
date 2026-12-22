@@ -185,6 +185,12 @@ struct Guide: View {
                     .foregroundStyle(Color.asphalt).background(Color.yellowSign, in: .rect(cornerRadius: 13))
             }
             .buttonStyle(Press())
+            HStack(spacing: 24) {
+                ForEach(["Support", "Privacy"], id: \.self) { page in
+                    if let url = URL(string: "\(Net.site)/\(page.lowercased())") { Link(page, destination: url) }
+                }
+            }
+            .font(.sign(16, 800)).foregroundStyle(Color.ice).frame(maxWidth: .infinity, minHeight: 44)
         }
     }
 

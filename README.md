@@ -1,7 +1,7 @@
 # Plowdown
 
 Clear zones. Bury rivals. Take the crown. A multiplayer snow-clearing game for the web and iOS.
-[Play the deployed build](https://snowblower.conleychaos.com) or read the [current rules and design notes](docs/plowdown.md).
+[Play the deployed build](https://plowdown.conleychaos.com) or read the [current rules and design notes](docs/plowdown.md).
 The [original gameplay prototype](docs/GDD.md) describes the starting point.
 
 On touch screens, drag anywhere with one thumb to steer. The chute aims automatically.
@@ -54,7 +54,7 @@ apps/ios/scripts/bootstrap.sh
 ```
 
 Launch arguments: `-server ws://localhost:8787` plays on your own server, and `-demo solo` or `-demo online` starts a
-game that drives itself. `apps/ios/scripts/device.sh` installs on a paired iPhone.
+game that drives itself (`-seed 82` picks the round). [apps/ios/AppStore](apps/ios/AppStore/README.md) has the App Store listing. `apps/ios/scripts/device.sh` installs on a paired iPhone.
 
 ## Check it
 

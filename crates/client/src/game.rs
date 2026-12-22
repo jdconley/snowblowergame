@@ -7,9 +7,11 @@ use crate::net::{self, Binary, Clock, Snap, Text, Track, Unit};
 use crate::pointer::Pointer;
 use crate::scene::Scene;
 use snowblower_sim::arena::{Arena, Data, Out};
+use snowblower_sim::bots::{self, Brain};
 use snowblower_sim::config::*;
 use snowblower_sim::drive::{self, Body, Drive};
 use snowblower_sim::maps::{self, MapDef, Raster};
+use snowblower_sim::rng::Rng;
 use snowblower_sim::wire::{self, RosterEntry};
 use snowblower_sim::world::{self, Event};
 
@@ -82,6 +84,8 @@ pub struct Game {
     pub scene: Scene,
     pub connected: bool,
     seed: u64,
+    /// Drives my machine in a demo, with a bot's judgement.
+    driver: Option<(Brain, Rng)>,
 }
 
 impl Game {
@@ -124,6 +128,7 @@ impl Game {
             scene: Scene::new(seed),
             connected: false,
             seed,
+            driver: None,
         };
         g.watch();
         g
@@ -139,12 +144,20 @@ impl Game {
         self.start_local(Mode::Solo, name);
     }
 
+    /// An offline game that plays itself: the same seed is the same round, so store footage can be retaken.
+    pub fn demo(&mut self, name: u16, seed: u64) {
+        self.seed = seed;
+        self.start_local(Mode::Solo, name);
+        self.driver = Some((Brain::default(), Rng::new(seed)));
+    }
+
     fn start_local(&mut self, mode: Mode, name: u16) {
         self.seed = self.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         let mut a = Arena::new("solo", self.seed);
         self.mode = mode;
         self.run = Run::default();
         self.reward = None;
+        self.driver = None;
         self.pointer.reset();
         let hello = if mode == Mode::Watch { a.spectate(1) } else { a.connect(1, name, None).unwrap_or_default() };
         self.arena = Some(a);
@@ -158,6 +171,7 @@ impl Game {
         self.mode = Mode::Online;
         self.run = Run::default();
         self.reward = None;
+        self.driver = None;
         self.pointer.reset();
         self.connected = false;
     }
@@ -438,6 +452,9 @@ impl Game {
         // Wait for the spawn heading before sending any default inputs.
         if !self.own.ready && self.pointer.waiting() {
             return;
+        }
+        if let (Some((brain, rng)), Some(a)) = (&mut self.driver, &self.arena) {
+            self.want = bots::think(&a.world, self.you as usize, brain, rng).0;
         }
         // Aim from the pose that will actually throw, after this tick's steering.
         let want = wire::angle_from_wire(wire::angle_to_wire(self.want));

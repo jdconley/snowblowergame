@@ -203,6 +203,11 @@ export class Lobby {
       localStorage.removeItem("learned");
       this.dialog.close();
     };
+    const link = (text: string, href: string) => {
+      const a = el("a", "", text);
+      a.href = href;
+      return a;
+    };
     const c = this.career;
     this.open("How to play",
       tip("aim", "Chute controls", (touch ? touchTip(c) : "Use Q / E or the mouse buttons to aim.") +
@@ -214,6 +219,6 @@ export class Lobby {
       tip("invite", "Chain zones", "Help finish another zone within 20 seconds for 10 extra career XP. Each link restarts the clock."),
       tip("angry", "Jam rivals", "Spray rivals to stall them. Keep spraying a stalled rival to bury them."),
       tip("trophy", "Highest score wins", "Chase the gold zone for 50% extra points. Throw snow into bonfires for points, worth double when the sun comes out."),
-      replay);
+      replay, el("p", "links", link("Support", "/support"), link("Privacy", "/privacy")));
   }
 }

@@ -34,7 +34,12 @@ final class Game {
     @ObservationIgnored private let net = Net()
     @ObservationIgnored private let audio = Audio()
     @ObservationIgnored private let haptics = Haptics()
-    private let demo = UserDefaults.standard.string(forKey: "demo") != nil
+    private let demo = UserDefaults.standard.string(forKey: "demo")
+    #if DEBUG
+    @ObservationIgnored private let tape = Tape()
+    /// A solid colour over the first moments of a recorded take, to line its sound up with the picture.
+    private(set) var slate = false
+    #endif
     var fps = 0
     @ObservationIgnored private var hudVersion: UInt32 = 0
     @ObservationIgnored private var mapVersion: UInt32 = 0
@@ -69,9 +74,14 @@ final class Game {
         net.onGone = { [weak self] why in
             self?.toTitle(why == .idle ? "You stepped away." : "Can't reach the server.")
         }
-        // For testing: -demo solo or -demo online starts a game that drives itself.
-        switch UserDefaults.standard.string(forKey: "demo") {
-        case "solo": solo()
+        #if DEBUG
+        if tape != nil { audio.renderByHand() }
+        #endif
+        // For testing: -demo solo or -demo online starts a game that drives itself. -seed picks the solo round.
+        switch demo {
+        case "solo":
+            solo()
+            core.demo(name: name, seed: UserDefaults.standard.integer(forKey: "seed"))
         case "online": play()
         default: break
         }
@@ -176,12 +186,15 @@ final class Game {
     // MARK: Every frame
 
     func frame(_ size: CGSize, dt: Double) {
-        if demo, playing { selfDrive(CACurrentMediaTime()) }
+        if demo == "online", playing { selfDrive(CACurrentMediaTime()) }
         core.viewport(size)
         core.frame(dt)
         while let p = core.packet() { net.send(p) }
         while let s = core.sound() {
             guard playing else { continue }
+            #if DEBUG
+            tape?.note("sound \(s)")
+            #endif
             audio.play(s)
             haptics.feel(s)
         }
@@ -198,6 +211,12 @@ final class Game {
             }
             let l = core.floats(.levels)
             audio.engine(speed: l[0], blow: l[1], tier: l[2], jam: l[3])
+            #if DEBUG
+            if let tape {
+                tape.add(audio.render(dt), dt)
+                if slate != (tape.time < 0.3) { slate.toggle() }
+            }
+            #endif
         }
     }
 
@@ -225,6 +244,9 @@ final class Game {
         guard playing, let newest = fresh.last else { return }
         lastNews = newest.id
         news = (news + fresh).suffix(3)
+        #if DEBUG
+        for n in fresh { tape?.note(n.text) }
+        #endif
         for n in fresh {
             Task {
                 try? await Task.sleep(for: .seconds(2.6))

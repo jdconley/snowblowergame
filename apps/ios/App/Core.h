@@ -12,6 +12,7 @@ void sb_cycle_strategy(Client *c);
 void sb_strategy(Client *c, uint32_t index);
 void sb_skin(Client *c, uint32_t skin);
 void sb_mode(Client *c, uint32_t mode, uint32_t name);
+void sb_demo(Client *c, uint32_t name, uint32_t seed);
 void sb_viewport(Client *c, float w, float h);
 float sb_steer(Client *c, float dx, float dy);
 void sb_auto_chute(Client *c);

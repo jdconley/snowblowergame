@@ -99,6 +99,18 @@ pub unsafe extern "C" fn sb_mode(c: *mut Client, mode: u32, name: u32) {
     c.hud_at = 0.0;
 }
 
+/// An offline game as `name` that plays itself, the same way each time for a seed.
+///
+/// # Safety
+/// `c` from `sb_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sb_demo(c: *mut Client, name: u32, seed: u32) {
+    // SAFETY: as documented.
+    let c = unsafe { get(c) };
+    c.game.demo(name as u16, seed as u64);
+    c.hud_at = 0.0;
+}
+
 /// # Safety
 /// `c` from `sb_new`.
 #[unsafe(no_mangle)]

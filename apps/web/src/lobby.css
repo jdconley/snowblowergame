@@ -213,6 +213,8 @@
   border-radius: 12px;
 }
 .sheet .go { font-size: 18px; height: 52px; margin-bottom: 5px }
+.sheet .links { display: flex; justify-content: center; gap: 24px; font-weight: 800 }
+.sheet .links a { color: #0b5fc0 }
 .skins { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px }
 .skin {
   background: #fff;

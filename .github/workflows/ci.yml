@@ -78,4 +78,4 @@ jobs:
           pnpm run deploy
       - name: Check it's up
         if: steps.creds.outputs.ready == 'true'
-        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors https://snowblower.conleychaos.com/healthz
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors https://{plowdown,snowblower}.conleychaos.com/healthz

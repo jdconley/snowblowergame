@@ -80,12 +80,40 @@ final class Audio {
     }
 
     private func start() {
+        #if DEBUG
+        if engine.isInManualRenderingMode {
+            guard (try? engine.start()) != nil else { return }
+            return voices.forEach { $0.play() }
+        }
+        #endif
         // Plays along with music and minds the silent switch.
         try? AVAudioSession.sharedInstance().setCategory(.ambient)
         try? AVAudioSession.sharedInstance().setActive(true)
         guard (try? engine.start()) != nil else { return }
         voices.forEach { $0.play() }
     }
+
+    #if DEBUG
+    /// Makes sound only when `render` asks, and none of it out loud.
+    func renderByHand() {
+        guard let stereo = AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: 2) else { return }
+        try? engine.enableManualRenderingMode(.offline, format: stereo, maximumFrameCount: 4096)
+    }
+    /// The next `dt` seconds, as interleaved stereo floats at 44.1 kHz.
+    func render(_ dt: Double) -> Data {
+        owed += dt * Self.rate
+        var out: [Float] = []
+        while owed >= 1, engine.isRunning {
+            let n = AVAudioFrameCount(min(owed, 4096))
+            guard let b = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: n),
+                  (try? engine.renderOffline(n, to: b)) == .success, let c = b.floatChannelData else { break }
+            for i in 0 ..< Int(b.frameLength) { out += [c[0][i], c[1][i]] }
+            owed -= Double(n)
+        }
+        return out.withUnsafeBytes { Data($0) }
+    }
+    private var owed = 0.0
+    #endif
 
     /// My machine: speed, spray, tier and jam, each 0..1.
     func engine(speed: Float, blow: Float, tier: Float, jam: Float) {

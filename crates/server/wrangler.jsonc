@@ -7,7 +7,11 @@
   "build": { "command": "worker-build --release", "watch_dir": ["src", "../sim/src"] },
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "snowblower.conleychaos.com", "custom_domain": true }],
+  // The game's old name stays up: builds before 1.0 connect to it, and web careers are saved per address.
+  "routes": [
+    { "pattern": "plowdown.conleychaos.com", "custom_domain": true },
+    { "pattern": "snowblower.conleychaos.com", "custom_domain": true }
+  ],
   // The web client (apps/web builds into ./public). Only the socket and the health check reach the Worker.
   "assets": { "directory": "./public", "run_worker_first": ["/ws", "/healthz"] },
   "durable_objects": {
