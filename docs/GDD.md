@@ -350,9 +350,11 @@ When a player clears a patch:
 - their contribution to the zone increases
 
 ### Contribution persistence
-Contribution persists unless the patch is re-covered with snow and then cleared by another player.
-
-This creates a readable and fair sabotage loop.
+Fresh snow on cleared ground pauses its contribution. It melts over six to seven
+seconds and restores the original claim. Extra throws do not restart the timer.
+Whoever plows the pile before it melts takes the patch, even if they threw the snow
+themselves. Plowing your own throw gives no extra snow points or XP. The sun may
+melt piles sooner, and completed zones stay heated and locked.
 
 ## 14.5 Zone scoring
 Zone completion is the main score source.

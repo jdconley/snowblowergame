@@ -3,7 +3,7 @@
 use snowblower_sim::rng::Rng;
 
 pub const MAX: usize = 2600;
-/// Floats per particle in the buffer: position, size, colour, alpha.
+/// Floats per particle: position, size, colour, alpha. Stars use negative size.
 pub const FLOATS: usize = 8;
 
 #[derive(Clone, Copy, Default)]
@@ -20,6 +20,7 @@ pub struct Bit {
     pub grow: f32,
     pub c: [f32; 3],
     pub a: f32,
+    pub star: bool,
     /// Bursts into a puff when it comes down.
     pub lands: bool,
 }
@@ -53,6 +54,19 @@ impl Fx {
 
     pub fn clear(&mut self) {
         self.bits.clear();
+    }
+
+    /// A ring of stars kicked out from under the new machine.
+    pub fn burst(&mut self, p: [f32; 3], tint: [f32; 3]) {
+        for k in 0..30 {
+            let a = k as f32 * std::f32::consts::TAU / 30.0;
+            let speed = self.r(5.0, 10.0);
+            let v = [a.cos() * speed, self.r(2.0, 7.0), a.sin() * speed];
+            let c = [tint, [1.0, 0.77, 0.1], [1.0; 3]][k % 3];
+            let life = self.r(0.42, 0.8);
+            let size = self.r(0.18, 0.4);
+            self.add(Bit { p, v, g: 8.0, drag: 2.0, life, size, grow: 0.35, c, a: 1.0, star: true, ..Bit::default() });
+        }
     }
 
     pub fn frame(&mut self, dt: f32) {
@@ -92,6 +106,7 @@ impl Fx {
             let t = b.age / b.life;
             let a = b.a * ((1.0 - t) * 4.0).min(1.0) * (b.age * 30.0).min(1.0);
             let size = b.size * (1.0 + (b.grow - 1.0) * t);
+            let size = if b.star { -size } else { size };
             self.out.extend([b.p[0], b.p[1], b.p[2], size, b.c[0], b.c[1], b.c[2], a]);
         }
     }

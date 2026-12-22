@@ -1,5 +1,6 @@
 //! The client's state, and what happens to it when messages and frames arrive.
 
+use crate::career::{Career, Reward, Run};
 use crate::hud::{Sound, Toast, ToastKind};
 use crate::mesh::{self, Model};
 use crate::net::{self, Binary, Clock, Snap, Text, Track, Unit};
@@ -42,6 +43,9 @@ pub struct Own {
 
 pub struct Game {
     pub mode: Mode,
+    pub career: Career,
+    pub reward: Option<Reward>,
+    pub(crate) run: Run,
     arena: Option<Arena>,
     pub you: u8,
     pub arena_id: String,
@@ -61,6 +65,7 @@ pub struct Game {
     pub own: Own,
     pub want: f64,
     pub chute: u8,
+    pub auto_chute: bool,
     pub pointer: Pointer,
     seq: u16,
     since: f64,
@@ -84,6 +89,9 @@ impl Game {
         let map = maps::all().swap_remove(0);
         let mut g = Self {
             mode: Mode::Watch,
+            career: Career::default(),
+            reward: None,
+            run: Run::default(),
             arena: None,
             you: 0,
             arena_id: String::new(),
@@ -102,6 +110,7 @@ impl Game {
             own: Own::default(),
             want: 0.0,
             chute: 4,
+            auto_chute: false,
             pointer: Pointer::default(),
             seq: 0,
             since: 0.0,
@@ -134,16 +143,10 @@ impl Game {
         self.seed = self.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         let mut a = Arena::new("solo", self.seed);
         self.mode = mode;
+        self.run = Run::default();
+        self.reward = None;
         self.pointer.reset();
-        let hello = if mode == Mode::Watch {
-            // A round already under way looks better than eight shovels at the edge.
-            for _ in 0..TICK_HZ * 45 {
-                a.tick();
-            }
-            a.spectate(1)
-        } else {
-            a.connect(1, name, None).unwrap_or_default()
-        };
+        let hello = if mode == Mode::Watch { a.spectate(1) } else { a.connect(1, name, None).unwrap_or_default() };
         self.arena = Some(a);
         self.take_in(hello);
     }
@@ -153,6 +156,8 @@ impl Game {
         self.out.clear();
         self.seq = 0;
         self.mode = Mode::Online;
+        self.run = Run::default();
+        self.reward = None;
         self.pointer.reset();
         self.connected = false;
     }
@@ -173,11 +178,16 @@ impl Game {
                 if self.mode == Mode::Online {
                     self.arena = None;
                 }
+                if self.round != round || self.you != you || self.arena_id != arena {
+                    self.run = Run::default();
+                    self.reward = None;
+                }
                 self.connected = true;
                 self.you = you;
                 self.arena_id = arena;
                 self.resume = resume;
                 self.rules = *rules;
+                self.snap = Snap::default();
                 self.own = Own::default();
                 self.clock.reset();
                 self.results.clear();
@@ -187,6 +197,8 @@ impl Game {
             Ok(Text::Round { map, round, roster }) => {
                 self.results.clear();
                 self.enter(map, round, roster);
+                self.run = Run::default();
+                self.reward = None;
                 self.sounds.push(Sound::Start);
                 let name = self.map.name.to_string();
                 self.toast(ToastKind::Round, 0, name);
@@ -198,9 +210,10 @@ impl Game {
     }
 
     fn enter(&mut self, map: MapDef, round: u32, roster: Vec<RosterEntry>) {
-        if map.id != self.map.id || self.world_version == 0 {
+        let fire_radius = self.rules.fire_radius as f32;
+        if map.id != self.map.id || self.world_version == 0 || fire_radius != self.world.fire_radius {
             self.raster = maps::rasterize(&map);
-            self.world = mesh::world(&map);
+            self.world = mesh::world_with_radius(&map, fire_radius);
             self.world_version += 1;
         }
         self.map = map;
@@ -211,6 +224,14 @@ impl Game {
         self.own.ready = false;
         self.pointer.round();
         self.scene.enter(&self.map, &self.raster);
+    }
+
+    pub fn gold_zone(&self) -> Option<usize> {
+        if !self.rules.gold_rush {
+            return None;
+        }
+        let done: Vec<_> = self.snap.zones.iter().map(|z| z.state == 2).collect();
+        gold_zone(self.round, &done)
     }
 
     pub fn name(&self, slot: u8) -> String {
@@ -235,12 +256,14 @@ impl Game {
                     self.sounds.push(Sound::Found);
                 }
             }
-            Event::Done { zone, slot, shares, .. } => {
+            Event::Done { zone, slot, shares, finisher } => {
                 let name = self.zone_name(zone);
                 self.scene.celebrate(&self.map, zone as usize, self.rules.colors[slot as usize % SLOTS]);
                 match shares.iter().find(|s| s.slot == me) {
                     Some(s) if me != 0 => {
-                        self.toast(ToastKind::Good, slot, format!("{name} +{}", s.points));
+                        self.run.contribution(self.snap.tick, finisher == me);
+                        let bonus = if finisher == me { "Finish! " } else { "" };
+                        self.toast(ToastKind::Good, slot, format!("{bonus}{name} +{}", s.points));
                         self.sounds.push(Sound::ZoneMine);
                     }
                     _ => {
@@ -259,6 +282,7 @@ impl Game {
                 } else if by == me {
                     let who = self.name(slot);
                     self.toast(ToastKind::Good, slot, format!("You jammed {who}"));
+                    self.run.jams += 1;
                     self.sounds.push(Sound::Jammed);
                 }
             }
@@ -277,8 +301,9 @@ impl Game {
             Event::Tier { slot, tier } => {
                 self.scene.pop[slot as usize % SLOTS] = 1.0;
                 if slot == me {
+                    self.run.tier = self.run.tier.max(tier);
                     let name = TIER_NAMES[tier as usize % TIER_NAMES.len()];
-                    self.toast(ToastKind::Tier, slot, name.into());
+                    self.toast(ToastKind::Tier, slot, format!("Upgrade! {name}"));
                     self.sounds.push(Sound::Tier);
                 }
             }
@@ -287,10 +312,17 @@ impl Game {
                 self.sounds.push(Sound::Emote);
             }
             Event::Sun => {
-                self.toast(ToastKind::Round, 0, "Sun's out".into());
+                let tip = if self.rules.gold_rush { "Sun's out! Bonfires pay 2×" } else { "Sun's out" };
+                self.toast(ToastKind::Round, 0, tip.into());
                 self.sounds.push(Sound::Sun);
             }
             Event::Over { results } => {
+                if me != 0
+                    && self.reward.is_none()
+                    && let Some(i) = results.iter().position(|r| r.slot == me)
+                {
+                    self.reward = Some(self.career.finish(&self.run, results[i].score, i + 1));
+                }
                 self.results = results;
                 self.sounds.push(Sound::Over);
             }
@@ -362,26 +394,28 @@ impl Game {
             // Set off the way the machine was put down, not the way the mouse pointed last round.
             self.want = m.h;
         }
-        let mut prev = b;
         let pending = std::mem::take(&mut self.own.pending);
         for (k, p) in pending.iter().enumerate() {
-            prev = b;
             self.predict(&mut b, p.want, &u, m.left as usize > k);
         }
         self.own.pending = pending;
         let (dx, dy, dh) = (was.x - b.x, was.y - b.y, drive::wrap(was.h - b.h));
         if self.own.ready && dx.hypot(dy) < 4.0 {
+            // Only a local tick starts a new interpolation interval. An ack can arrive
+            // anywhere inside it, even immediately after the tick in solo. Move both
+            // endpoints by the same correction so slip cancels it at every fraction.
+            let prev = &mut self.own.prev;
+            prev.x -= dx;
+            prev.y -= dy;
+            prev.h = drive::wrap(prev.h - dh);
             let s = &mut self.own.slip;
             *s = (s.0 + dx, s.1 + dy, s.2 + dh);
         } else {
+            // Fresh spawn or teleport: do not glide across the map.
             self.own.slip = (0.0, 0.0, 0.0);
-            prev = b;
+            self.own.prev = b;
             self.own.ready = true;
         }
-        if self.own.pending.is_empty() {
-            prev = b;
-        }
-        self.own.prev = prev;
         self.own.body = b;
     }
 
@@ -401,26 +435,34 @@ impl Game {
 
     /// One 20 Hz step of my own machine: send the input, and act on it now.
     fn own_tick(&mut self) {
+        // Wait for the spawn heading before sending any default inputs.
+        if !self.own.ready && self.pointer.waiting() {
+            return;
+        }
+        // Aim from the pose that will actually throw, after this tick's steering.
+        let want = wire::angle_from_wire(wire::angle_to_wire(self.want));
+        let unit = self.unit(self.you).copied().filter(|_| self.own.ready);
+        let mut b = self.own.body;
+        if let Some(u) = unit {
+            let pending = (self.own.pending.len() + 1).min(40);
+            let held = self.snap.me.is_some_and(|m| m.left as usize > pending);
+            self.predict(&mut b, want, &u, held);
+            if self.auto_chute && !self.snap.over && !matches!(u.status, wire::ST_STALL | wire::ST_BURIED) {
+                self.chute = crate::assist::choose(self, &b, &u, want);
+            }
+        }
         self.seq = self.seq.wrapping_add(1);
         let msg = wire::input_msg(self.seq, self.want, self.chute);
-        // Predict with what the server will decode, not what we meant.
-        let want = wire::angle_from_wire(wire::angle_to_wire(self.want));
         match self.arena.as_mut() {
             Some(a) => a.message(1, &msg),
             None => self.out.push(msg),
         }
-        if !self.own.ready {
-            return;
-        }
+        let Some(u) = unit else { return };
         self.own.pending.push(Pending { seq: self.seq, want, chute: self.chute });
         if self.own.pending.len() > 40 {
             self.own.pending.remove(0);
         }
-        let Some(u) = self.unit(self.you).copied() else { return };
-        let held = self.snap.me.is_some_and(|m| m.left as usize > self.own.pending.len());
-        let mut b = self.own.body;
-        self.own.prev = b;
-        self.predict(&mut b, want, &u, held);
+        self.own.prev = self.own.body;
         self.own.body = b;
         self.own.blow = 0.0;
         if self.snap.over || matches!(u.status, wire::ST_STALL | wire::ST_BURIED) {
@@ -462,7 +504,7 @@ impl Game {
         }
     }
 
-    /// Chute angle the server last heard of, for my own machine's drawing use `chute`.
+    /// Step the fixed-rate simulation and sample the scene at display time.
     pub fn frame(&mut self, dt: f64) {
         let dt = dt.clamp(0.0, 0.25);
         self.pointer.frame(dt);

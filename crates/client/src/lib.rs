@@ -3,6 +3,8 @@
 //! GPU-ready buffers and the HUD's state. The web client (WASM) and the iOS app (a static library) feed
 //! it bytes, input and frame times through `ffi`, and draw what it hands back.
 
+mod assist;
+pub mod career;
 pub mod fx;
 pub mod game;
 pub mod hud;

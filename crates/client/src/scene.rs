@@ -1,5 +1,6 @@
 //! Turns the game into something to draw: camera, light, machines, spray, labels and the minimap.
 
+use crate::career::SKINS;
 use crate::fx::{Bit, Fx};
 use crate::game::{Game, Mode};
 use crate::math::{self, M4};
@@ -9,6 +10,7 @@ use snowblower_sim::config::*;
 use snowblower_sim::drive::{Body, cell_at, wrap};
 use snowblower_sim::maps::{MapDef, Raster};
 use snowblower_sim::wire;
+use snowblower_sim::world::throw_target;
 
 /// Floats in the uniform block; every field is a vec4 or a mat4, so GL and Metal agree on its layout.
 pub const UNIFORMS: usize = 176;
@@ -52,12 +54,29 @@ struct Instance {
     f: [f32; INSTANCE],
 }
 
+impl Instance {
+    fn marker(model: usize, [x, y, z]: [f32; 3], turn: f32, size: f32) -> Self {
+        Self {
+            model,
+            f: [x, y, z, turn, size, size, size, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        }
+    }
+}
+
+/// The livery belongs to this device. The trail, aiming ring and map always show the actual owner.
+fn livery(skin: u8, territory: u32) -> (u32, u32) {
+    let Some(paint) = SKINS.get(skin as usize).filter(|_| skin > 0) else {
+        return (territory, 0xffffff);
+    };
+    let hex = |css: &str| u32::from_str_radix(css.trim_start_matches('#'), 16).unwrap_or(0xffffff);
+    (hex(paint.color), hex(paint.accent))
+}
+
 #[derive(Clone, Copy, Default)]
 struct Look {
     chute: f32,
     auger: f32,
-    /// Tier as drawn, easing up when one is earned.
-    size: f32,
+    last_pop: f32,
     sink: f32,
     flash: f32,
 }
@@ -78,6 +97,8 @@ pub struct Scene {
     centred: f32,
     placed: bool,
     warmth: f32,
+    gold: Option<usize>,
+    leader: Option<u8>,
     vp: M4,
     look: [Look; SLOTS],
     props: Vec<Instance>,
@@ -119,6 +140,8 @@ impl Scene {
             centred: 0.0,
             placed: false,
             warmth: 0.0,
+            gold: None,
+            leader: None,
             vp: [0.0; 16],
             look: [Look::default(); SLOTS],
             props: Vec::new(),
@@ -137,6 +160,8 @@ impl Scene {
     pub fn enter(&mut self, map: &MapDef, _raster: &Raster) {
         self.fx.clear();
         self.placed = false;
+        self.look.fill(Look::default());
+        self.mini_at = 0.0;
         self.pop = [0.0; SLOTS];
         self.props.clear();
         let names: Vec<&str> = crate::mesh::NAMES.to_vec();
@@ -196,6 +221,7 @@ impl Scene {
                     grow: 0.6,
                     c,
                     a: 1.0,
+                    star: k % 3 != 0,
                     ..Bit::default()
                 });
             }
@@ -205,6 +231,22 @@ impl Scene {
     /// The compass heading of a direction on screen, undoing the camera's tilt.
     pub fn heading(dx: f64, dy: f64) -> Option<f64> {
         (dx.hypot(dy) > 1e-6).then(|| (dy / TILT.sin() as f64).atan2(dx))
+    }
+
+    /// A thumb can miss a straight line by about 9 points at full reach.
+    /// Remap the rest of each octant continuously, keeping diagonals exact.
+    /// Do this in screen space before compensating for the camera tilt.
+    pub fn stick_angle(dx: f64, dy: f64) -> Option<f64> {
+        use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+        const STRAIGHT: f64 = 12.0_f64.to_radians();
+        if dx.hypot(dy) <= 1e-6 {
+            return None;
+        }
+        let raw = dy.atan2(dx);
+        let axis = (raw / FRAC_PI_2).round() * FRAC_PI_2;
+        let offset = raw - axis;
+        let bend = (offset.abs() - STRAIGHT).max(0.0) * FRAC_PI_4 / (FRAC_PI_4 - STRAIGHT);
+        Some(axis + offset.signum() * bend)
     }
 
     /// Where on the ground a point on the screen (0..1, y down) lies.
@@ -235,6 +277,14 @@ impl Scene {
 
     pub fn frame(&mut self, g: &Game, dt: f32) {
         self.time += dt;
+        self.gold = g.gold_zone();
+        self.leader = g
+            .snap
+            .units
+            .iter()
+            .filter(|u| u.score > 0)
+            .max_by_key(|u| (u.score, std::cmp::Reverse(u.slot)))
+            .map(|u| u.slot);
         let poses = self.poses(g);
         self.camera(g, &poses, dt);
         let (you, tick) = (g.you, g.snap.tick);
@@ -329,11 +379,13 @@ impl Scene {
         }
         let by_name = |n: &str| crate::mesh::NAMES.iter().position(|m| *m == n).unwrap_or(0);
         let (mound, aim) = (by_name("mound"), by_name("aim"));
+        let (crown, shield) = (by_name("crown"), by_name("shield"));
         for (u, b) in poses {
             let slot = u.slot as usize;
             let t = &g.rules.tiers[u.tier as usize];
-            let c = rgb(g.rules.colors[slot]);
             let mine = u.slot == g.you;
+            let (base, accent) = livery(if mine { g.career.skin() } else { 0 }, g.rules.colors[slot]);
+            let c = rgb(base);
             let l = &mut self.look[slot];
             let angle = g.rules.chute[u.chute as usize];
             l.chute += wrap(angle - l.chute as f64) as f32 * (1.0 - (-dt * 16.0).exp());
@@ -346,17 +398,21 @@ impl Scene {
             } else {
                 l.flash * (-dt * 9.0).exp()
             };
-            l.size = 1.0;
-            let l = *l;
             let pop = self.pop[slot];
+            if pop > l.last_pop && (b.x as f32 - self.at[0]).hypot(b.y as f32 - self.at[1]) < r {
+                self.fx.burst([b.x as f32, 0.9, b.y as f32], c);
+            }
+            l.last_pop = pop;
+            let l = *l;
             let s = 1.0 + (pop * std::f32::consts::PI).sin() * 0.35;
             let jitter = match u.status {
                 wire::ST_STALL => (self.time * 70.0).sin() * 0.05,
-                _ if running => (self.time * 42.0 + slot as f32).sin() * 0.008 * (1.0 + u.blow.min(60) as f32 * 0.03),
+                _ if running && !mine => {
+                    (self.time * 42.0 + slot as f32).sin() * 0.008 * (1.0 + u.blow.min(60) as f32 * 0.03)
+                }
                 _ => 0.0,
             };
             let model = &g.models[u.tier as usize];
-            let alpha = if u.status == wire::ST_GHOST { 0.5 } else { 1.0 };
             let (x, z) = (b.x as f32 + jitter, b.y as f32);
             let y = -l.sink * 1.1;
             list.push(Instance {
@@ -375,75 +431,43 @@ impl Scene {
                     c[2],
                     l.auger,
                     l.flash + pop,
-                    alpha,
+                    2.0,
                     1.0,
-                    0.0,
+                    accent as f32,
                     model.pivot[0],
                     0.0,
                     model.pivot[1],
                     model.pivot[2],
                 ],
             });
+            if self.leader == Some(u.slot) && u.status != wire::ST_BURIED {
+                let height = 3.25 + u.tier as f32 * 0.39;
+                let bob = (self.time * 4.0).sin() * 0.09;
+                list.push(Instance::marker(crown, [x, height * s + bob, z], 0.0, 1.0));
+            }
+            if u.status == wire::ST_GHOST {
+                list.push(Instance::marker(shield, [x, 0.64, z], self.time * 1.9, t.radius as f32 + 0.92));
+            }
             if l.sink > 0.02 {
                 let k = l.sink * (0.7 + t.radius as f32 * 0.55);
-                list.push(Instance {
-                    model: mound,
-                    f: [
-                        x,
-                        0.0,
-                        z,
-                        slot as f32,
-                        k,
-                        k,
-                        k,
-                        0.0,
-                        1.0,
-                        1.0,
-                        1.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                        1.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                    ],
-                });
+                list.push(Instance::marker(mound, [x, 0.0, z], slot as f32, k));
             }
             if mine && g.mode != Mode::Watch && running {
                 let a = b.h + g.rules.chute[g.chute as usize];
-                let (d, stopped) = self.reach(g, b, a, t.range);
-                let (ax, az) = (b.x + a.cos() * d, b.y + a.sin() * d);
+                let (ax, az, d) = throw_target(&g.raster, b.x, b.y, a, t.range);
                 let h = cell_at(ax, az).map_or(0.0, |i| self.snow.depth(i) * PILE);
                 let k = t.splash as f32 * (1.0 + 0.05 * (self.time * 5.0).sin());
-                let c = if stopped { [1.0, 1.0, 1.0] } else { c };
-                list.push(Instance {
-                    model: aim,
-                    f: [
-                        ax as f32,
-                        h + 0.14,
-                        az as f32,
-                        self.time * 0.6,
-                        k,
-                        1.0,
-                        k,
-                        0.0,
-                        c[0],
-                        c[1],
-                        c[2],
-                        0.0,
-                        0.0,
-                        1.0,
-                        1.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                    ],
+                let fire = g.map.fires.iter().any(|f| (f.x - ax).hypot(f.y - az) < g.rules.fire_radius);
+                let c = rgb(if fire {
+                    0xffbb20
+                } else if d < t.range {
+                    0xffffff
+                } else {
+                    g.rules.colors[slot]
                 });
+                let mut ring = Instance::marker(aim, [ax as f32, h + 0.14, az as f32], self.time * 0.6, k);
+                ring.f[8..11].copy_from_slice(&c);
+                list.push(ring);
             }
             if mine {
                 let top = t.speed as f32 * 1.15;
@@ -461,19 +485,6 @@ impl Scene {
                 _ => self.batches.extend([i.model as u32, n as u32, 1]),
             }
         }
-    }
-
-    /// How far a throw gets before a building stops it.
-    fn reach(&self, g: &Game, b: &Body, a: f64, range: f64) -> (f64, bool) {
-        let mut d = 0.0;
-        while d < range {
-            let n = (d + 0.5).min(range);
-            match cell_at(b.x + a.cos() * n, b.y + a.sin() * n) {
-                Some(i) if !g.raster.tall[i] => d = n,
-                _ => return (d, true),
-            }
-        }
-        (d, false)
     }
 
     fn spray(&mut self, g: &Game, u: &Unit, b: &Body, dt: f32, running: bool) {
@@ -505,7 +516,7 @@ impl Scene {
         let t = &g.rules.tiers[u.tier as usize];
         let model = &g.models[u.tier as usize];
         let a0 = b.h + g.rules.chute[u.chute as usize];
-        let (dist, _) = self.reach(g, b, a0, t.range);
+        let (_, _, dist) = throw_target(&g.raster, b.x, b.y, a0, t.range);
         let time = (g.rules.flight_base + g.rules.flight_per_m * dist) as f32;
         let tint = rgb(g.rules.colors[u.slot as usize]);
         let white = |k: f32| [0.97 + (tint[0] - 0.97) * k, 0.98 + (tint[1] - 0.98) * k, 1.0 + (tint[2] - 1.0) * k];
@@ -549,32 +560,61 @@ impl Scene {
     }
 
     fn fires(&mut self, g: &Game, dt: f32) {
-        for f in &g.map.fires {
+        for (n, f) in g.map.fires.iter().enumerate() {
             let (x, z) = (f.x as f32, f.y as f32);
-            for _ in 0..self.fx.some(9.0, dt) {
+            let hot = g.snap.sunny && g.rules.gold_rush;
+            let fuel = g.snap.fires.get(n).copied().unwrap_or(0) as f32 / 255.0;
+            let rate = if hot { 30.0 } else { 9.0 };
+            for _ in 0..self.fx.some(rate + 35.0 * fuel, dt) {
                 let p = [x + self.fx.r(-0.5, 0.5), 1.2, z + self.fx.r(-0.5, 0.5)];
                 let v = [self.fx.r(-0.5, 0.5), self.fx.r(1.8, 3.6), self.fx.r(-0.5, 0.5)];
-                let (c, life) = ([1.0, 0.62, 0.16], self.fx.r(0.5, 1.1));
-                self.fx.add(Bit { p, v, drag: 0.4, life, size: 0.1, grow: 0.3, c, a: 1.0, ..Bit::default() });
+                let (c, life) = ([1.0, self.fx.r(0.46, 0.9), 0.12], self.fx.r(0.5, 1.1));
+                let size = if hot { 0.22 } else { 0.12 };
+                self.fx.add(Bit { p, v, drag: 0.4, life, size, grow: 0.3, c, a: 1.0, star: hot, ..Bit::default() });
             }
-            for _ in 0..self.fx.some(4.0, dt) {
+            for _ in 0..self.fx.some(4.0 + fuel * 14.0, dt) {
                 let p = [x + self.fx.r(-0.4, 0.4), 1.9, z];
                 let v = [0.5, self.fx.r(1.2, 1.9), -0.3];
-                let c = [0.62, 0.62, 0.66];
+                let c = if fuel > 0.0 { [1.0; 3] } else { [0.62, 0.62, 0.66] };
                 self.fx.add(Bit { p, v, life: 1.8, size: 0.4, grow: 3.4, c, a: 0.16, ..Bit::default() });
             }
         }
     }
 
-    /// Finished zones are heated, and steam.
+    /// Gold zones sparkle and heated ones steam.
     fn zones(&mut self, g: &Game, dt: f32) {
-        for (z, s) in g.map.zones.iter().zip(&g.snap.zones) {
-            if s.state != 2 {
+        let reach = self.distance() * self.aspect().max(1.0) * 0.65;
+        for (n, (z, s)) in g.map.zones.iter().zip(&g.snap.zones).enumerate() {
+            let gold = self.gold == Some(n);
+            if !gold && s.state != 2 {
                 continue;
             }
             for r in &z.rects {
-                for _ in 0..self.fx.some((r.w * r.h) as f32 * 0.02, dt) {
+                if (r.x as f32 + r.w as f32 * 0.5 - self.at[0]).abs() > reach + r.w as f32 * 0.5
+                    || (r.y as f32 + r.h as f32 * 0.5 - self.at[1]).abs() > reach + r.h as f32 * 0.5
+                {
+                    continue;
+                }
+                let rate = if gold { 0.095 } else { 0.02 };
+                for _ in 0..self.fx.some((r.w * r.h) as f32 * rate, dt) {
                     let (x, y) = (self.fx.rng.range(r.x, r.x + r.w) as f32, self.fx.rng.range(r.y, r.y + r.h) as f32);
+                    if gold {
+                        let h = cell_at(x as f64, y as f64).map_or(0.0, |i| self.snow.depth(i) * PILE);
+                        let size = self.fx.r(0.13, 0.33);
+                        let p = [x, h + 0.15, y];
+                        self.fx.add(Bit {
+                            p,
+                            v: [0.0, 1.1, 0.0],
+                            life: 0.85,
+                            size,
+                            grow: 0.3,
+                            c: [1.0, 0.67, 0.02],
+                            a: 1.0,
+                            star: true,
+                            ..Bit::default()
+                        });
+                        continue;
+                    }
                     let v = [self.fx.r(-0.2, 0.4), self.fx.r(0.5, 1.0), 0.0];
                     let c = [1.0, 1.0, 1.0];
                     self.fx.add(Bit {
@@ -655,7 +695,9 @@ impl Scene {
         for z in 0..16usize {
             let s = z.checked_sub(1).and_then(|z| g.snap.zones.get(z)).copied().unwrap_or_default();
             let c = rgb(g.rules.colors[s.top as usize]);
-            u.extend([c[0], c[1], c[2], s.state as f32 + s.progress as f32 / 256.0]);
+            // Presentation state 3 is the bonus zone. Its fractional part still tracks progress.
+            let state = if self.gold.is_some_and(|i| i + 1 == z) { 3 } else { s.state };
+            u.extend([c[0], c[1], c[2], state as f32 + s.progress as f32 / 256.0]);
         }
         for s in 0..16 {
             let c = rgb(g.rules.colors.get(s).copied().unwrap_or(0));
@@ -673,7 +715,10 @@ impl Scene {
         self.marks.clear();
         let inside = |x: f32, y: f32| (-0.02..1.02).contains(&x) && (-0.02..1.02).contains(&y);
         for (u, b) in poses {
-            let up = 2.0 + g.rules.tiers[u.tier as usize].radius as f32 * 0.7;
+            let mut up = 2.0 + g.rules.tiers[u.tier as usize].radius as f32 * 0.7;
+            if self.leader == Some(u.slot) {
+                up = 4.45 + u.tier as f32 * 0.39;
+            }
             let (x, y) = self.on_screen([b.x as f32, up, b.y as f32]);
             if inside(x, y) {
                 let e = g.emotes[u.slot as usize];
@@ -703,6 +748,8 @@ impl Scene {
                 self.marks.extend([M_FIRE, n as f32, 0.5 + dx * k, 0.5 + dy * k, turn, 0.0]);
             }
         }
+        let player =
+            poses.iter().find(|(u, _)| u.slot == g.you).map(|(_, b)| self.on_screen([b.x as f32, 1.0, b.y as f32]));
         for (n, (z, s)) in g.map.zones.iter().zip(&g.snap.zones).enumerate() {
             if s.state != 1 {
                 continue;
@@ -711,6 +758,15 @@ impl Scene {
                 (a.0.min(r.x), a.1.min(r.y), a.2.max(r.x + r.w), a.3.max(r.y + r.h))
             });
             let (x, y) = self.on_screen([(r.0 + r.2) as f32 / 2.0, 1.0, (r.1 + r.3) as f32 / 2.0]);
+            // The HUD already shows progress while inside a zone. Keep the
+            // floating progress label clear of the player's machine.
+            if let Some((px, py)) = player {
+                let dx = (x - px) * self.view.0;
+                let dy = (y - py).abs() * self.view.1;
+                if (-184.0..72.0).contains(&dx) && dy < 66.0 {
+                    continue;
+                }
+            }
             if inside(x, y) {
                 self.marks.extend([M_ZONE, n as f32, x, y, s.progress as f32 / 255.0, s.top as f32]);
             }
@@ -727,9 +783,11 @@ impl Scene {
                 [120, 132, 148]
             } else if let Some(s) = zone.filter(|s| s.state == 2) {
                 colour[s.top as usize]
+            } else if self.gold.is_some_and(|i| i + 1 == z) {
+                [255, 190, 11]
             } else if v & 15 > 0 {
                 // A found zone shows its shape through the snow.
-                if zone.is_some_and(|s| s.state == 1) { [255, 214, 120] } else { [240, 245, 251] }
+                if zone.is_some_and(|s| s.state == 1) { [112, 218, 254] } else { [240, 245, 251] }
             } else {
                 let c = colour[(v >> 4).min(14) as usize];
                 c.map(|c| (c as u16 * 2 / 3 + 78) as u8)
@@ -740,6 +798,9 @@ impl Scene {
             self.dot(f.x, f.y, 5.5, [255, 106, 19]);
         }
         for (u, b) in poses.iter().filter(|p| p.0.slot != g.you) {
+            if self.leader == Some(u.slot) {
+                self.dot(b.x, b.y, 7.5, [255, 205, 34]);
+            }
             self.dot(b.x, b.y, 4.5, colour[u.slot as usize]);
         }
         if let Some((u, b)) = poses.iter().find(|p| p.0.slot == g.you) {
@@ -763,5 +824,74 @@ impl Scene {
                 self.mini[i..i + 3].copy_from_slice(&c);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn straight_sweeps_ignore_thumb_wobble_and_turns_are_continuous() {
+        use snowblower_sim::drive::wrap;
+        use std::f64::consts::FRAC_PI_2;
+        assert_eq!(Scene::stick_angle(0.0, 0.0), None);
+        for quadrant in 0..4 {
+            let axis = quadrant as f64 * FRAC_PI_2;
+            let mut prev = None;
+            for tenth in -450i32..=450 {
+                let raw = axis + (tenth as f64 / 10.0).to_radians();
+                let angle = Scene::stick_angle(raw.cos(), raw.sin()).unwrap();
+                let delta = wrap(angle - axis);
+                if tenth.abs() < 120 {
+                    assert!(delta.abs() < 1e-10);
+                } else if tenth.abs() == 450 {
+                    assert!(wrap(angle - raw).abs() < 1e-10);
+                }
+                if let Some(last) = prev {
+                    assert!((-1e-10..=0.0025).contains(&(delta - last)));
+                }
+                prev = Some(delta);
+            }
+        }
+    }
+
+    #[test]
+    fn garage_repaints_only_the_local_machine() {
+        let mut game = Game::new(8);
+        game.solo(12);
+        for _ in 0..20 {
+            game.frame(1.0 / 30.0);
+        }
+        let stock = game.scene.instances.clone();
+        let uniforms = game.scene.uniforms.clone();
+        game.career.restore(br#"{"xp":3000,"skin":5}"#);
+        game.frame(0.0);
+        // No change in territory, aim, opponents, props, shadows or lighting.
+        assert_eq!(uniforms, game.scene.uniforms);
+        let mut changed = 0;
+        for (a, b) in stock.chunks_exact(INSTANCE).zip(game.scene.instances.chunks_exact(INSTANCE)) {
+            if a[8..11] == b[8..11] {
+                continue;
+            }
+            changed += 1;
+            assert_eq!(a[8..11], rgb(game.rules.colors[game.you as usize]));
+            assert_eq!(b[8..11], rgb(0x16243c));
+            assert_eq!(b[15] as u32, 0xffc536);
+        }
+        assert_eq!(changed, 1);
+    }
+
+    #[test]
+    fn gold_highlight_requires_support_from_the_server() {
+        let mut game = Game::new(8);
+        game.solo(12);
+        game.frame(0.1);
+        let gold = game.gold_zone().unwrap();
+        let zone_state = 48 + (gold + 1) * 4 + 3;
+        assert_eq!(game.scene.uniforms[zone_state].floor(), 3.0);
+        game.rules.gold_rush = false;
+        game.frame(0.1);
+        assert!(game.scene.uniforms[zone_state] < 2.0);
     }
 }

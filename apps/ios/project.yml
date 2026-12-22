@@ -16,7 +16,10 @@ targets:
   Snowblower:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - App
+      - path: ../web/public/resort.webp
+        buildPhase: resources
     preBuildScripts:
       - name: Build the Rust core
         script: '"$SRCROOT/scripts/core.sh"'
@@ -37,7 +40,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Snowblower
+        CFBundleDisplayName: Plowdown
         # The build number comes from CURRENT_PROJECT_VERSION, which scripts/testflight.sh overrides.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -60,3 +63,20 @@ targets:
         # Lets a development build play on a server on this Mac or the same Wi-Fi (-server ws://...).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+  SnowblowerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Snowblower
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.conleychaos.snowblower.tests
+schemes:
+  Snowblower:
+    build:
+      targets:
+        Snowblower: all
+    test:
+      targets: [SnowblowerTests]

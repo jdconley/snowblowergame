@@ -37,8 +37,18 @@ final class Core {
         }
     }
     func mode(_ m: Mode, name: Int = 0) { sb_mode(c, m.rawValue, UInt32(name)) }
+    func restore(_ save: String) {
+        guard !save.isEmpty else { return }
+        Array(save.utf8).withUnsafeBufferPointer { sb_restore(c, $0.baseAddress, $0.count) }
+    }
+    func cycleStrategy() { sb_cycle_strategy(c) }
+    func strategy(_ index: Int) { sb_strategy(c, UInt32(index)) }
+    func equip(_ index: Int) { sb_skin(c, UInt32(index)) }
     func viewport(_ s: CGSize) { sb_viewport(c, Float(s.width), Float(s.height)) }
-    func steer(_ dx: CGFloat, _ dy: CGFloat) { sb_steer(c, Float(dx), Float(dy)) }
+    @discardableResult func steer(_ dx: CGFloat, _ dy: CGFloat) -> CGFloat {
+        CGFloat(sb_steer(c, Float(dx), Float(dy)))
+    }
+    func autoChute() { sb_auto_chute(c) }
     func chute(_ to: Int) { sb_chute(c, Int32(to)) }
     func emote(_ e: Int) { sb_emote(c, UInt32(e)) }
     func frame(_ dt: Double) { sb_frame(c, dt) }
@@ -72,7 +82,26 @@ nonisolated struct Hud: Decodable, Sendable {
         var score: Int, rank: Int, streak: Int, chute: Int
     }
     struct Row: Decodable, Sendable { var slot: Int, name: String, score: Int, bot: Bool, you: Bool }
-    struct Zone: Decodable, Sendable { var name: String, progress: Double, state: Int, top: Int }
+    struct Zone: Decodable, Sendable { var name: String, progress: Double, state: Int, top: Int, gold: Bool }
+    struct Focus: Decodable, Sendable { var name: String, angle: Double, inside: Bool, progress: Double }
+    struct Skin: Decodable, Sendable { var name: String, color: String, accent: String, level: Int }
+    struct Mission: Decodable, Sendable { var title: String, value: Int, target: Int, xp: Int }
+    struct Strategy: Decodable, Sendable {
+        var id: String, name: String, detail: String, level: Int
+    }
+    struct Career: Decodable, Sendable {
+        var strategy: String, strategies: [Strategy], manualReady: Bool, nextStrategy: String?
+        var touchTip: String {
+            if strategy == "manual" { return "Steer on the left and aim on the right. Drag up to throw ahead." }
+            return manualReady
+                ? "Drag anywhere to steer. Drag a second finger to aim and lift it to resume auto aim."
+                : "Drag anywhere to steer. Your chute aims for you."
+        }
+        var xp: Int, level: Int, progress: Int, target: Int, rounds: Int, wins: Int, best: Int, skin: Int
+        var skins: [Skin], missions: [Mission], save: String
+    }
+    struct Chain: Decodable, Sendable { var count: Int, left: Int }
+    struct Reward: Decodable, Sendable { var xp: Int, chainXp: Int, levelUp: Bool, record: Bool, unlocked: String, controls: String, missions: Int }
     struct News: Decodable, Sendable, Identifiable {
         enum Kind: String, Decodable { case good, bad, info, tier, round }
         var id: Int, kind: Kind, slot: Int, text: String
@@ -82,5 +111,6 @@ nonisolated struct Hud: Decodable, Sendable {
     var mode: String, arena: String, resume: String, map: String, round: Int, left: Int, snow: Double
     var sunny: Bool, over: Bool, people: Int
     var me: Me?
+    var chain: Chain?, focus: Focus?, career: Career, reward: Reward?, goldRush: Bool
     var board: [Row], zones: [Zone], toasts: [News], results: [Place], colors: [String], names: [String]
 }

@@ -125,6 +125,14 @@ pub enum Event {
     Roster,
 }
 
+/// A temporary pile on previously bare ground. The visible cell still identifies
+/// the thrower for drag and jamming. Only the simulation needs the buried claim.
+#[derive(Clone, Copy, Default)]
+struct Cover {
+    owner: u8,
+    passes: u8,
+}
+
 pub struct World {
     pub maps: Vec<MapDef>,
     pub map: usize,
@@ -135,10 +143,12 @@ pub struct World {
     pub cells: Vec<u8>,
     /// Tick each cell's fresh snow goes stale.
     fresh: Vec<u32>,
+    cover: Vec<Cover>,
     pub dirty: Vec<u16>,
     is_dirty: Vec<bool>,
     pub players: [Option<Player>; SLOTS],
     pub zones: Vec<ZoneState>,
+    pub gold: Option<usize>,
     /// Units burning in each fire.
     pub fires: Vec<f64>,
     clumps: Vec<Clump>,
@@ -169,10 +179,12 @@ impl World {
             nav,
             cells: vec![0; CELLS],
             fresh: vec![0; CELLS],
+            cover: vec![Cover::default(); CELLS],
             dirty: Vec::new(),
             is_dirty: vec![false; CELLS],
             players: std::array::from_fn(|_| None),
             zones: Vec::new(),
+            gold: None,
             fires: Vec::new(),
             clumps: Vec::new(),
             tick: 0,
@@ -204,6 +216,7 @@ impl World {
         self.sun = None;
         self.clumps.clear();
         self.fresh.fill(0);
+        self.cover.fill(Cover::default());
         self.fires = vec![0.0; self.map().fires.len()];
         self.zones = self
             .map()
@@ -211,6 +224,7 @@ impl World {
             .iter()
             .map(|_| ZoneState { cells: Vec::new(), cleared: 0, by: [0; SLOTS], found: false, done: false, top: 0 })
             .collect();
+        self.reveal_gold();
         let drift = Drift::new(&mut self.rng);
         self.remaining = 0;
         for i in 0..CELLS {
@@ -272,6 +286,9 @@ impl World {
         for &c in &self.cells {
             painted[(c >> 4) as usize % SLOTS] |= c >> 4 != 0;
         }
+        for c in &self.cover {
+            painted[c.owner as usize] |= c.owner != 0;
+        }
         let free = |p: &bool, players: &[Option<Player>; SLOTS]| {
             (1..SLOTS).find(|&s| players[s].is_none() && painted[s] == *p)
         };
@@ -279,14 +296,21 @@ impl World {
         if painted[slot] {
             self.disown(slot as u8);
         }
+        // Give late arrivals enough reach to contest a zone. Their score
+        // still starts at zero, and everyone resets on the next map.
+        let tier = match (self.tick - self.started) / TICK_HZ {
+            0..20 => 0,
+            20..60 => 1,
+            _ => 2,
+        };
         self.players[slot] = Some(Player {
             name,
             bot,
             body: Body::default(),
             want: 0.0,
             chute: 4,
-            tier: 0,
-            xp: 0.0,
+            tier,
+            xp: TIERS[tier].xp,
             score: 0.0,
             session: 0.0,
             streak: 0,
@@ -390,6 +414,13 @@ impl World {
         if old == v {
             return;
         }
+        // Only the first covering starts the timer. Topping up a pile cannot
+        // postpone the thaw or overwrite the original owner. Plowing cancels it.
+        if v & 15 == 0 {
+            self.cover[i] = Cover::default();
+        } else if old & 15 == 0 {
+            self.cover[i] = Cover { owner: old >> 4, passes: COVER_PASSES };
+        }
         self.cells[i] = v;
         self.remaining = self.remaining + (v & 15) as u32 - (old & 15) as u32;
         if !self.is_dirty[i] {
@@ -417,6 +448,9 @@ impl World {
     /// Wipes a departed player's colour so the next one in the slot starts clean.
     fn disown(&mut self, slot: u8) {
         for i in 0..CELLS {
+            if self.cover[i].owner == slot {
+                self.cover[i].owner = 0;
+            }
             if self.cells[i] >> 4 == slot {
                 let z = self.raster.zone[i] as usize;
                 if z > 0 && self.zones[z - 1].done && self.cells[i] & 15 == 0 {
@@ -450,7 +484,7 @@ impl World {
         for f in &mut self.fires {
             *f = (*f - FIRE_MELT * DT).max(0.0);
         }
-        self.shine();
+        self.melt();
         for z in 0..self.zones.len() {
             let zone = &self.zones[z];
             if !zone.done && zone.cleared as f64 >= zone.cells.len() as f64 * ZONE_COMPLETE {
@@ -587,7 +621,7 @@ impl World {
         let Some(p) = self.players[slot].as_mut() else { return };
         p.blow = units as f64;
         let a = b.h + CHUTE_ANGLES[p.chute as usize];
-        let reach = tier.range * self.rng.range(0.86, 1.08);
+        let reach = tier.range * self.rng.range(0.95, 1.05);
         let (x, y, dist) = self.throw(b.x, b.y, a, reach);
         let land = self.tick + ((FLIGHT_BASE + FLIGHT_PER_M * dist) / DT).round() as u32;
         self.clumps.push(Clump { x, y, land, units: units as f64, slot: me, splash: tier.splash });
@@ -595,21 +629,7 @@ impl World {
 
     /// Where a throw comes down: `range` metres out, or at the foot of the first building in the way.
     pub fn throw(&self, x: f64, y: f64, a: f64, range: f64) -> (f64, f64, f64) {
-        let (s, c) = a.sin_cos();
-        let mut d = 0.0;
-        while d < range {
-            let n = (d + 0.5f64).min(range);
-            let (px, py) = (x + c * n, y + s * n);
-            match cell_at(px, py) {
-                Some(i) if !self.raster.tall[i] => {}
-                _ => break,
-            }
-            d = n;
-            if d >= range {
-                break;
-            }
-        }
-        (x + c * d, y + s * d, d)
+        throw_target(&self.raster, x, y, a, range)
     }
 
     fn gain(&mut self, slot: usize, score: f64, xp: f64) {
@@ -679,7 +699,8 @@ impl World {
     fn burn(&mut self, f: usize, c: &Clump) {
         let take = c.units.min((FIRE_HOLD - self.fires[f]).max(0.0));
         self.fires[f] += take;
-        self.gain(c.slot as usize, take * FIRE_SCORE, take * XP_FIRE);
+        let bonus = if self.sun.is_some() { SUNNY_FIRE_MULTIPLIER } else { 1.0 };
+        self.gain(c.slot as usize, take * FIRE_SCORE * bonus, take * XP_FIRE);
         let spill = (c.units - take).round() as u32;
         if spill > 0 {
             let a = self.rng.range(0.0, std::f64::consts::TAU);
@@ -768,13 +789,22 @@ impl World {
         self.gain(by, 0.0, xp);
     }
 
+    fn reveal_gold(&mut self) {
+        let done: Vec<bool> = self.zones.iter().map(|z| z.done).collect();
+        self.gold = gold_zone(self.round, &done);
+        if let Some(z) = self.gold {
+            self.zones[z].found = true;
+        }
+    }
+
     /// GDD 14.5 and 14.6: pays out, locks the zone in and heats it.
     fn complete(&mut self, z: usize, finisher: u8) {
         let zone = &mut self.zones[z];
         zone.done = true;
         zone.found = true;
         let (by, top) = (zone.by, zone.top);
-        let value = zone.cells.len() as f64 * ZONE_VALUE;
+        let gold = self.gold == Some(z);
+        let value = zone.cells.len() as f64 * ZONE_VALUE * if gold { GOLD_MULTIPLIER } else { 1.0 };
         let cells = zone.cells.clone();
         let total = by.iter().sum::<u32>().max(1) as f64;
         let mut shares = Vec::new();
@@ -796,23 +826,42 @@ impl World {
             self.set(i as usize, top << 4);
         }
         self.events.push(Event::Done { zone: z as u8, slot: top, finisher, shares });
+        if gold {
+            self.reveal_gold();
+        }
     }
 
-    /// A clear-the-map round has no clock, but its last scraps shouldn't drag: once the zones are done, or
-    /// late on, the sun melts what's left.
-    fn shine(&mut self) {
+    /// Visit each cell once a second, spreading both kinds of melting over the ticks.
+    fn melt(&mut self) {
         let late = self.tick - self.started >= SUN_AT * TICK_HZ;
         if self.sun.is_none() && (late || self.zones.iter().all(|z| z.done)) {
             self.sun = Some(self.tick);
             self.events.push(Event::Sun);
         }
-        let Some(since) = self.sun else { return };
-        let heat = (0.12 + (self.tick - since) as f64 / (SUN_FOR * TICK_HZ) as f64).min(1.0);
+        let heat =
+            self.sun.map_or(0.0, |since| (0.12 + (self.tick - since) as f64 / (SUN_FOR * TICK_HZ) as f64).min(1.0));
         let stride = TICK_HZ as usize;
         for i in (self.tick as usize % stride..CELLS).step_by(stride) {
             let v = self.cells[i];
-            if v & 15 > 0 && self.rng.unit() < heat {
-                self.set(i, if v & 15 == 1 { 0 } else { v - 1 });
+            let depth = v & 15;
+            if depth == 0 {
+                continue;
+            }
+            let cover = &mut self.cover[i];
+            let mut loss = 0;
+            if cover.passes > 0 {
+                if cover.passes <= THAW_PASSES {
+                    // Shallow patches stay contestable until the last pass.
+                    loss = depth / cover.passes;
+                }
+                cover.passes -= 1;
+            }
+            if heat > 0.0 && self.rng.unit() < heat {
+                loss = loss.max(1);
+            }
+            if loss > 0 {
+                let next = if loss == depth { cover.owner << 4 } else { v - loss };
+                self.set(i, next);
             }
         }
     }
@@ -863,7 +912,27 @@ fn boxed(x: f64, y: f64, r: f64) -> impl Iterator<Item = usize> + use<> {
     (lo(y)..hi(y)).flat_map(move |cy| (x0..x1).map(move |cx| cy * GRID + cx))
 }
 
-fn disc(x: f64, y: f64, r: f64) -> impl Iterator<Item = usize> {
+/// Where a throw comes down: `range` metres out, or at the foot of the first building in the way.
+pub fn throw_target(raster: &Raster, x: f64, y: f64, a: f64, range: f64) -> (f64, f64, f64) {
+    let (s, c) = a.sin_cos();
+    let mut d = 0.0;
+    while d < range {
+        let n = (d + 0.5f64).min(range);
+        let (px, py) = (x + c * n, y + s * n);
+        match cell_at(px, py) {
+            Some(i) if !raster.tall[i] => {}
+            _ => break,
+        }
+        d = n;
+        if d >= range {
+            break;
+        }
+    }
+    (x + c * d, y + s * d, d)
+}
+
+/// Grid cells in the initial splash of a throw.
+pub fn disc(x: f64, y: f64, r: f64) -> impl Iterator<Item = usize> {
     boxed(x, y, r).filter(move |&i| {
         let (px, py) = centre(i);
         (px - x).powi(2) + (py - y).powi(2) <= r * r
@@ -895,5 +964,125 @@ impl Drift {
         let n = self.noise(x / 13.0, y / 13.0, 0) * 0.7 + self.noise(x / 5.0, y / 5.0, 1) * 0.3;
         let deep = if zone > 0 { 2.0 + (zone % 3) as f64 } else { 1.5 };
         (deep + n * 5.5).round().clamp(1.0, 11.0) as u8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parking_lot_counterthrows_delay_both_teams_but_cannot_reset_the_clock() {
+        let mut w = World::new(7);
+        w.start_round(1);
+        // Two nearly finished lots. Each player covers a strip of the other's work.
+        // Leave some virgin snow in each lot, just below the completion allowance.
+        for z in 0..2 {
+            let cells = w.zones[z].cells.clone();
+            let owner = z as u8 + 1;
+            for &i in cells.iter().skip(cells.len() / 25) {
+                w.set(i as usize, owner << 4);
+            }
+        }
+        let attack = |w: &mut World| {
+            for (x, thrower) in [(30.0, 2), (94.0, 1)] {
+                for y in 43..51 {
+                    w.pile(x, y as f64, 1.25, 80, thrower);
+                }
+            }
+        };
+        attack(&mut w);
+        assert!(w.zones[..2].iter().all(|z| z.progress() < 1.0));
+        let covered = w.remaining;
+        for _ in 0..4 * TICK_HZ {
+            w.step();
+        }
+        assert!(w.zones[..2].iter().all(|z| !z.done));
+        assert!(w.remaining < covered, "deep piles should be thinning before they disappear");
+        attack(&mut w);
+        for _ in 0..3 * TICK_HZ {
+            w.step();
+        }
+        for (z, lot) in w.zones[..2].iter().enumerate() {
+            assert!(lot.done, "Lot {z} still blocked at seven seconds");
+            assert_eq!(lot.top as usize, z + 1);
+        }
+        assert!(w.sun.is_none());
+    }
+
+    #[test]
+    fn plowing_your_own_throw_steals_the_patch_but_does_not_farm_snow_points() {
+        let mut w = World::new(7);
+        w.start_round(1);
+        w.join(1, false).unwrap();
+        w.join(2, false).unwrap();
+        let i = cell_at(30.0, 47.0).unwrap();
+        let (x, y) = centre(i);
+        let b = Body { x: x - 0.75, y, ..Body::default() };
+        for cell in swath(&b, &TIERS[0]) {
+            w.set(cell, 1 << 4);
+        }
+        w.zones[0].found = true;
+        w.pile(x, y, 0.1, 3, 2);
+        assert_eq!(w.cells[i], 2 << 4 | 3);
+        w.clear(2, &TIERS[0], b);
+        assert_eq!(w.zones[0].by[2], 1);
+        let p = w.players[2].as_ref().unwrap();
+        assert_eq!((p.score, p.xp), (0.0, 0.0));
+        for _ in 0..8 * TICK_HZ {
+            w.step();
+        }
+        assert_eq!(w.cells[i], 2 << 4, "old melt must not erase the new claim");
+    }
+
+    #[test]
+    fn melt_restores_only_the_buried_claim_and_never_reassigns_a_reused_slot() {
+        let mut w = World::new(7);
+        w.start_round(1);
+        let patch = cell_at(30.0, 47.0).unwrap();
+        let untouched = patch + 1;
+        let neutral = patch + 2;
+        let orphan = patch + 3;
+        let original = w.cells[untouched];
+        assert!(original > 0);
+        for (i, owner) in [(patch, 1), (neutral, 0), (orphan, 3)] {
+            w.set(i, owner << 4);
+            w.set(i, 2 << 4 | 12);
+        }
+        w.disown(3);
+        w.clean();
+        for _ in 0..7 * TICK_HZ {
+            w.step();
+        }
+        assert_eq!(w.cells[patch], 1 << 4);
+        assert_eq!(w.zones[0].by[1], 1);
+        assert_eq!(w.cells[neutral], 0);
+        assert_eq!(w.cells[orphan], 0);
+        assert_eq!(w.cells[untouched], original);
+        assert!(w.dirty.contains(&(patch as u16)));
+        assert_eq!(w.remaining, w.cells.iter().map(|v| (v & 15) as u32).sum::<u32>());
+        w.set(patch, 2 << 4 | 5);
+        w.start_round(1);
+        let snow = w.cells.clone();
+        for _ in 0..8 * TICK_HZ {
+            w.step();
+        }
+        assert_eq!(w.cells, snow);
+    }
+
+    #[test]
+    fn sunshine_doubles_only_the_snow_that_fits_in_the_fire() {
+        let mut w = World::new(1);
+        let slot = w.join(42, false).unwrap();
+        let clump = Clump { slot, units: 70.0, x: 0.0, y: 0.0, land: 0, splash: 1.0 };
+        w.burn(0, &clump);
+        let normal = w.players[slot as usize].as_ref().unwrap().score;
+        assert_eq!(normal, clump.units * FIRE_SCORE);
+        w.sun = Some(w.tick);
+        w.fires[0] = FIRE_HOLD - clump.units / 2.0;
+        w.burn(0, &clump);
+        let p = w.players[slot as usize].as_ref().unwrap();
+        assert_eq!(p.score - normal, normal / 2.0 * SUNNY_FIRE_MULTIPLIER);
+        assert_eq!(p.xp, clump.units * 1.5 * XP_FIRE);
     }
 }

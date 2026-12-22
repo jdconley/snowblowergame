@@ -10,7 +10,21 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", ...k
 
 // Icons are line drawings on a 24 px square, as [path, ...].
 const ICONS = {
-  dice: ["M5 5h14v14H5z", "M9 9h.01M15 9h.01M12 12h.01M9 15h.01M15 15h.01"],
+  dice: ["M6 3H18Q21 3 21 6V18Q21 21 18 21H6Q3 21 3 18V6Q3 3 6 3Z", "M8 8h.1M16 8h.1M12 12h.1M8 16h.1M16 16h.1"],
+  play: ["M5 4Q5 2 7 3L21 11Q22 12 21 13L7 21Q5 22 5 20Z"],
+  wrench: ["M21 7a6 6 0 0 1-8 7L6 21a2.4 2.4 0 0 1-3-3l7-7a6 6 0 0 1 7-8l-4 4 4 4Z"],
+  lock: ["M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3M12 15v2"],
+  trophy: ["M7 3h10v6a5 5 0 0 1-10 0ZM7 5H2q0 7 6 7M17 5h5q0 7-6 7M12 15v5M7 21h10"],
+  help: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM9 9a3 3 0 1 1 4 3q-1 .5-1 2M12 17v.2"],
+  close: ["M5 5l14 14M5 19 19 5"],
+  aim: ["M12 4a8 8 0 1 0 .01 0M12 1v6M12 17v6M1 12h6M17 12h6M12 12h.1"],
+  cycle: ["M21 9a9 9 0 0 0-15-4L3 8m0-6v6h6M3 15a9 9 0 0 0 15 4l3-3m0 6v-6h-6"],
+  shield: ["M12 2L3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6z", "M12 3v18"],
+  flag: ["M5 22V4c5-5 9 4 15 0v10c-6 4-10-5-15 0"],
+  steer: ["M12 2a10 10 0 1 0 .01 0M2 10h20M4 11l6 5v5M20 11l-6 5v5"],
+  zone: ["M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"],
+  arrow: ["M3 12h18M14 5l7 7-7 7"],
+  bot: ["M4 8h16v12H4zM12 8V3M10 3h4M9 13v2M15 13v2M1 12v4M23 12v4"],
   sound: ["M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z", "M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"],
   mute: ["M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z", "M16 9.5l5 5M21 9.5l-5 5"],
   invite: ["M10 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1", "M14 10.5a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"],

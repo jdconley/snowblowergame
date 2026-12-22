@@ -21,7 +21,7 @@ struct Instance {
     float4 a; // x, y, z, heading
     float4 b; // scale, chute angle
     float4 c; // tint, auger angle
-    float4 d; // flash, alpha, flame
+    float4 d; // flash, marker, flame, packed accent RGB
     float4 e; // chute x, -, auger x, auger y
 };
 struct Out {
@@ -52,9 +52,9 @@ static float shade(float4 s, depth2d<float> map) {
 }
 static float3 lit(constant Scene &s, float3 albedo, float3 n, float shadow) {
     float d = max(dot(n, s.sun.xyz), 0.0) * shadow;
-    float3 sky = mix(float3(0.50, 0.59, 0.74), float3(0.58, 0.62, 0.70), s.sun.w);
-    float3 low = float3(0.46, 0.50, 0.60);
-    float3 key = mix(float3(0.66, 0.58, 0.44), float3(0.86, 0.68, 0.38), s.sun.w);
+    float3 sky = mix(float3(0.45, 0.58, 0.79), float3(0.58, 0.62, 0.70), s.sun.w);
+    float3 low = float3(0.46, 0.50, 0.66);
+    float3 key = mix(float3(0.73, 0.66, 0.51), float3(0.86, 0.68, 0.38), s.sun.w);
     float3 c = albedo * (mix(low, sky, n.y * 0.5 + 0.5) + key * d);
     // Highlights roll off instead of clipping, so white roofs keep their shape.
     float3 over = max(c - 0.78, 0.0);
@@ -100,8 +100,18 @@ static float4 border(constant Scene &s, Field snow, float2 at) {
     if (outside(snow, c - int2(1, 0), z)) d = min(d, f.x);
     if (outside(snow, c + int2(0, 1), z)) d = min(d, 1.0 - f.y);
     if (outside(snow, c - int2(0, 1), z)) d = min(d, f.y);
-    float3 col = own.a >= 2.0 ? own.rgb : float3(1.0, 0.78, 0.17);
-    return float4(col, smoothstep(0.55, 0.35, d));
+    if (d >= 0.98) return float4(0.0);
+    bool gold = own.a >= 3.0;
+    bool claimed = !gold && own.a >= 2.0;
+    float band = fract((at.x + at.y) * 0.85 - s.eye.w * 0.48);
+    float3 stripe = mix(float3(0.08, 0.18, 0.31), float3(1.0, 0.8, 0.09), smoothstep(0.26, 0.31, band));
+    float3 base = gold ? stripe : claimed ? own.rgb : float3(0.02, 0.72, 0.99);
+    // A white keyline and a sweep in the leading player's colour as the zone fills.
+    float pulse = smoothstep(0.65, 0.95, fract(own.a)) * (0.55 + 0.45 * sin(s.eye.w * 5.0));
+    float3 trim = claimed || gold ? float3(1.0) : mix(float3(1.0), own.rgb, pulse);
+    float width = gold ? 0.65 : 0.43;
+    float3 col = mix(base, trim, smoothstep(width - 0.06, width + 0.06, d));
+    return float4(col, 1.0 - smoothstep(width + 0.12, width + 0.28, d));
 }
 
 // MARK: Models
@@ -146,7 +156,10 @@ vertex Out modelVertex(uint v [[vertex_id]], uint n [[instance_id]], const devic
     o.world = spin(p * i.b.xyz, i.a.w) + i.a.xyz;
     o.normal = spin(nor / i.b.xyz, i.a.w);
     float4 c = float4(in.colour) / 255.0;
-    o.colour = float4(in.normal.w > 63 ? c.rgb * i.c.rgb : c.rgb, c.a);
+    uint packed = uint(i.d.w);
+    float3 accent = float3((packed >> 16) & 255u, (packed >> 8) & 255u, packed & 255u) / 255.0;
+    float3 tint = in.normal.w < -63 ? accent : in.normal.w > 63 ? i.c.rgb : float3(1.0);
+    o.colour = float4(c.rgb * tint, c.a);
     o.look = i.d.xy;
     o.shadow = s.lightProj * float4(o.world, 1.0);
     o.clip = clip(casting ? o.shadow : s.viewProj * float4(o.world, 1.0));
@@ -163,14 +176,12 @@ bool opened(constant Scene &s, float3 world, float2 pixel, float low, float near
     if (along > far - 0.6 || world.y < low) return false;
     float open = 1.0 - smoothstep(near, wide, length(world - s.eye.xyz - ray * along));
     const float bayer[16] = {0.03, 0.53, 0.16, 0.66, 0.78, 0.28, 0.91, 0.41, 0.22, 0.72, 0.09, 0.59, 0.97, 0.47, 0.84, 0.34};
-    return bayer[(int(pixel.y) & 3) * 4 + (int(pixel.x) & 3)] < open * 0.9;
+    return bayer[(int(pixel.y) & 3) * 4 + (int(pixel.x) & 3)] < open;
 }
 
 fragment float4 modelFragment(Out in [[stage_in]], constant Scene &s [[buffer(2)]], depth2d<float> shadows [[texture(1)]]) {
-    // Protected machines are see-through: every other pixel, so nothing needs sorting.
-    if (in.look.y < 0.95 && ((int(in.clip.x) ^ int(in.clip.y)) & 1) == 1) discard_fragment();
-    // Trees and lamps; machines are all lower than this.
-    if (opened(s, in.world, in.clip.xy, 1.9, 1.5, 2.6)) discard_fragment();
+    // Scenery fades over the player. Machines and markers remain solid.
+    if (in.look.y < 1.5 && opened(s, in.world, in.clip.xy, 1.9, 1.5, 2.6)) discard_fragment();
     float3 c = lit(s, in.colour.rgb, normalize(in.normal), shade(in.shadow, shadows));
     c = mix(c, in.colour.rgb * 1.08, in.colour.a);
     return float4(mix(c, float3(1.0), saturate(in.look.x) * 0.7), 1.0);
@@ -204,12 +215,12 @@ fragment float4 groundFragment(Out in [[stage_in]], constant Scene &s [[buffer(2
     // Whose ground this is, blended between cells so paths have soft edges.
     float fresh;
     float4 p = paint(s, snow, at, fresh);
-    if (p.a > 0.0) c = mix(c, p.rgb / p.a, p.a * 0.40);
+    if (p.a > 0.0) c = mix(c, p.rgb / p.a, p.a * 0.72);
     int z = zoneAt(snow, int2(floor(at * 2.0)));
     float4 zone = s.zones[z];
-    if (z > 0 && zone.a >= 2.0) {
+    if (z > 0 && zone.a >= 2.0 && zone.a < 3.0) {
         float wave = 0.5 + 0.5 * sin(s.eye.w * 2.2 - (at.x + at.y) * 0.9);
-        c = mix(c, zone.rgb, 0.62) + zone.rgb * wave * 0.12;
+        c = mix(c, zone.rgb, 0.73) + zone.rgb * wave * 0.15;
     }
     float4 line = border(s, snow, at);
     c = mix(c, line.rgb, line.a * 0.9);
@@ -266,21 +277,26 @@ fragment float4 snowFragment(SnowOut in [[stage_in]], constant Scene &s [[buffer
                           soft(snow, at + float2(0, e), 0.5) - soft(snow, at - float2(0, e), 0.5)) / (2.0 * e);
     slope += float2(noise(at * 3.1) - noise(at * 3.1 + float2(0.7, 0)), noise(at * 3.1 + 9.0) - noise(at * 3.1 + float2(9.0, 9.7))) * 0.2;
     float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
-    float3 c = float3(0.90, 0.925, 0.955);
+    float3 c = float3(0.855, 0.92, 1.0);
     // Thrown snow carries a hint of whoever threw it, and sparkles while it's fresh.
     float fresh;
     float4 p = paint(s, snow, at, fresh);
-    if (p.a > 0.0) c = mix(c, p.rgb / p.a, p.a * (0.07 + 0.33 * fresh));
+    if (p.a > 0.0) c = mix(c, p.rgb / p.a, p.a * (0.07 + 0.48 * fresh));
     float bank = saturate((depthAt(snow, at) - h) * 2.2 + 0.5);
     c *= mix(0.86, 1.05, bank);
     float3 col = lit(s, c, n, shade(in.shadow, shadows));
     float2 grain = floor(at * 22.0);
-    float spark = step(0.985, hash(grain)) * (0.5 + 0.5 * sin(s.eye.w * 5.0 + hash(grain + 3.0) * 40.0));
+    float spark = step(0.995, hash(grain)) * (0.5 + 0.5 * sin(s.eye.w * 5.0 + hash(grain + 3.0) * 40.0));
     col += spark * (0.18 + fresh * 0.7);
     float4 line = border(s, snow, at);
     col = mix(col, line.rgb, line.a * 0.85);
     int z = zoneAt(snow, int2(floor(at * 2.0)));
-    if (z > 0 && s.zones[z].a >= 1.0) col = mix(col, float3(1.0, 0.82, 0.35), 0.07);
+    if (z > 0 && s.zones[z].a >= 3.0) {
+      float glint = smoothstep(0.82, 1.0, sin((at.x + at.y) * 0.9 - s.eye.w * 2.0));
+      col = mix(col, float3(1.0, 0.77, 0.16), 0.22 + glint * 0.13);
+    } else if (z > 0 && s.zones[z].a >= 1.0) {
+      col = mix(col, float3(0.25, 0.85, 1.0), 0.11);
+    }
     return float4(col, 1.0);
 }
 
@@ -302,8 +318,9 @@ vertex BitOut bitVertex(uint v [[vertex_id]], uint n [[instance_id]], const devi
     BitOut o;
     o.at = float2(v == 1 || v > 3, v == 2 || v == 3 || v == 5) * 2.0 - 1.0;
     o.colour = b.colour;
+    if (b.at.w < 0.0) o.colour.a = -o.colour.a;
     float4 p = s.viewProj * float4(b.at.xyz, 1.0);
-    p.xy += o.at * b.at.w * s.focus.zw;
+    p.xy += o.at * abs(b.at.w) * s.focus.zw;
     o.clip = clip(p);
     return o;
 }
@@ -312,6 +329,13 @@ fragment float4 bitFragment(BitOut in [[stage_in]]) {
     float r = dot(in.at, in.at);
     if (r > 1.0) discard_fragment();
     float3 c = in.colour.rgb * mix(0.84, 1.0, in.at.y * 0.5 + 0.5);
-    float a = in.colour.a * smoothstep(1.0, 0.45, r);
+    // Four-point glints share the same particle buffer and draw call as powder.
+    float mask = 1.0 - smoothstep(0.45, 1.0, r);
+    if (in.colour.a < 0.0) {
+      float2 q = abs(in.at);
+      mask = 1.0 - smoothstep(0.78, 1.0, q.x + q.y + 4.0 * q.x * q.y);
+      c = mix(in.colour.rgb, float3(1.0), 0.65 * (1.0 - smoothstep(0.0, 0.1, r)));
+    }
+    float a = abs(in.colour.a) * mask;
     return float4(c * a, a);
 }

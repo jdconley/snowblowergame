@@ -1,4 +1,4 @@
-import type { Core } from "./core";
+import { Buf, type Career, type Core, Info } from "./core";
 
 const KEYS: Record<string, [number, number]> = {
   KeyW: [0, -1],
@@ -12,7 +12,7 @@ const KEYS: Record<string, [number, number]> = {
 };
 
 /** Finger travel before a thumb counts as pointing somewhere. */
-const DEAD = 10;
+const STEER_DEAD = 13, AIM_DEAD = 10, REACH = 42;
 
 interface Thumb {
   id: number;
@@ -22,29 +22,28 @@ interface Thumb {
 
 /**
  * Steering and aiming. Keys: WASD or arrows, Q and E (or Z and C). Mouse: which way it is from the middle of the
- * screen steers, left and right buttons swing the chute. Touch: left thumb steers, right thumb aims.
+ * screen steers, left and right buttons swing the chute. Touch: first finger steers, a second can take over aim.
  */
 export class Input {
-  chute = 4;
+  private manual: number | null = 4;
+  oneThumb = true;
+  manualReady = false;
   playing = false;
   touch = matchMedia("(pointer: coarse)").matches;
   private readonly held = new Set<string>();
   private stick: Thumb | null = null;
   private aim: Thumb | null = null;
   private readonly core: Core;
-  private readonly changed: () => void;
   private readonly knobs: { stick: HTMLElement; dial: HTMLElement };
 
   constructor(
     core: Core,
     pad: HTMLElement,
     knobs: { stick: HTMLElement; dial: HTMLElement },
-    changed: () => void,
     emote: (e: number) => void,
   ) {
     this.core = core;
     this.knobs = knobs;
-    this.changed = changed;
     addEventListener("keydown", (e) => {
       if (!this.playing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.code in KEYS) {
@@ -55,10 +54,11 @@ export class Input {
       } else if (e.repeat) return;
       else if (e.code === "KeyQ" || e.code === "KeyZ") this.swing(-1);
       else if (e.code === "KeyE" || e.code === "KeyC") this.swing(1);
+      else if (e.code === "KeyR" && this.oneThumb) this.resume();
       else if (/^Digit[1-4]$/.test(e.code)) emote(Number(e.code.slice(5)) - 1);
     });
     addEventListener("keyup", (e) => this.held.delete(e.code));
-    addEventListener("blur", () => this.held.clear());
+    addEventListener("blur", () => this.release());
     // Anywhere on the page, buttons and title included, so the core always knows where the cursor was left.
     addEventListener("pointermove", (e) => {
       if (e.pointerType !== "touch") core.mouse(e.clientX, e.clientY);
@@ -77,10 +77,12 @@ export class Input {
       this.touch = true;
       pad.setPointerCapture(e.pointerId);
       const t = { id: e.pointerId, x: e.clientX, y: e.clientY };
-      if (e.clientX < innerWidth / 2) {
+      const steer = this.oneThumb ? !this.stick : e.clientX < innerWidth / 2;
+      if (steer && !this.stick) {
+        if (this.oneThumb && !this.aim) this.resume();
         this.stick = t;
         this.place(knobs.stick, t);
-      } else {
+      } else if (!steer && !this.aim && this.manualReady) {
         this.aim = t;
         this.place(knobs.dial, t);
       }
@@ -91,20 +93,26 @@ export class Input {
         const s = this.stick;
         let [dx, dy] = [e.clientX - s.x, e.clientY - s.y];
         const d = Math.hypot(dx, dy);
-        if (d > DEAD) core.steer(dx, dy);
-        // The base trails a thumb that wanders, so a turn is always a short flick away.
-        const max = 46;
-        if (d > max) {
-          s.x += (dx / d) * (d - max);
-          s.y += (dy / d) * (d - max);
-          [dx, dy] = [(dx / d) * max, (dy / d) * max];
+        // Keep the base under a wandering thumb. The knob and arrow show
+        // the assisted heading, which the machine holds after lift-off.
+        if (d > REACH) {
+          s.x += (dx / d) * (d - REACH);
+          s.y += (dy / d) * (d - REACH);
           this.place(knobs.stick, s);
+        }
+        if (d > STEER_DEAD) {
+          const angle = core.steer(dx, dy);
+          const length = Math.min(d, REACH);
+          dx = length * Math.cos(angle);
+          dy = length * Math.sin(angle);
+          knobs.stick.style.setProperty("--course", `${angle}rad`);
+          knobs.stick.classList.add("pointing");
         }
         knobs.stick.style.setProperty("--dx", `${dx}px`);
         knobs.stick.style.setProperty("--dy", `${dy}px`);
       } else if (e.pointerId === this.aim?.id) {
         const [dx, dy] = [e.clientX - this.aim.x, e.clientY - this.aim.y];
-        if (Math.hypot(dx, dy) > DEAD) {
+        if (Math.hypot(dx, dy) > AIM_DEAD) {
           // Straight up is straight ahead; the five stops fan out either side.
           const a = Math.atan2(dx, -dy) / (Math.PI / 4);
           this.set(Math.round(Math.max(-2, Math.min(2, a))) + 2);
@@ -118,10 +126,12 @@ export class Input {
       } else if (e.pointerId === this.aim?.id) {
         this.aim = null;
         this.rest(knobs.dial);
+        if (this.oneThumb) this.resume();
       }
     };
     pad.addEventListener("pointerup", up);
     pad.addEventListener("pointercancel", up);
+    pad.addEventListener("lostpointercapture", up);
   }
 
   private place(el: HTMLElement, t: Thumb): void {
@@ -131,28 +141,46 @@ export class Input {
   }
   private rest(el: HTMLElement): void {
     el.removeAttribute("style");
-    el.classList.remove("held");
+    el.classList.remove("held", "pointing");
   }
 
-  /** Starting or leaving a game: nothing is held any more. */
-  reset(playing: boolean): void {
-    this.playing = playing;
+  private release(): void {
     this.held.clear();
     this.stick = this.aim = null;
     this.rest(this.knobs.stick);
     this.rest(this.knobs.dial);
-    this.core.chute(this.chute);
+    if (this.oneThumb) this.resume();
+  }
+
+  reset(playing: boolean, career: Career): void {
+    this.playing = playing;
+    this.oneThumb = career.strategy !== "manual";
+    this.manualReady = career.manualReady;
+    this.release();
+    if (!this.oneThumb) this.set(this.manual ?? 4);
+  }
+
+  cycleStrategy(): void {
+    if (!this.playing || !this.oneThumb) return;
+    this.core.cycleStrategy();
+    // Leave a held aim gesture in charge until that finger lifts.
+    if (!this.aim) this.resume();
+  }
+
+  private resume(): void {
+    this.manual = null;
+    this.core.autoChute();
   }
 
   private set(to: number): void {
     const next = Math.max(0, Math.min(4, to));
-    if (next === this.chute) return;
-    this.chute = next;
+    if (next === this.manual) return;
+    this.manual = next;
     this.core.chute(next);
-    this.changed();
   }
   swing(by: number): void {
-    this.set(this.chute + by);
+    const from = this.manual ?? this.core.u32(Buf.Info)[Info.Chute] ?? 4;
+    this.set(from + by);
   }
 
   private keys(): void {

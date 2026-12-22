@@ -94,3 +94,11 @@ fn a_snapshot_stays_small() {
     let mean = total / n;
     assert!(mean < 1200, "{mean} bytes a tick");
 }
+
+#[test]
+fn legacy_rules_disable_bonus_objectives() {
+    let mut json = serde_json::to_value(RULES).unwrap();
+    assert_eq!(json.as_object_mut().unwrap().remove("goldRush"), Some(serde_json::Value::Bool(true)));
+    let old = serde_json::from_value::<Rules>(json).unwrap();
+    assert!(!old.gold_rush);
+}

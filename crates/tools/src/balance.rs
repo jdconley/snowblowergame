@@ -12,7 +12,7 @@ fn main() {
     let mut ticks = 0u64;
     println!(
         "{:<11}{:>6}{:>5}{:>7}{:>7}{:>7}{:>7}  {:<16}{:>6}{:>6}  tier times (median s)",
-        "map", "secs", "sun", "zones", "zone%", "fire%", "best", "tiers at end", "stall", "bury"
+        "map", "secs", "sun", "zones", "zone%", "other%", "best", "tiers at end", "stall", "bury"
     );
     for map in 0..3 {
         for seed in 0..rounds {
@@ -22,7 +22,10 @@ fn main() {
             w.events.clear();
             let (mut stalls, mut wipes, mut zones, mut zone_points) = (0, 0, 0, 0u32);
             let mut left: Vec<String> = Vec::new();
+            let mut first_zone = None;
             let mut last_zone = 0.0;
+            let mut gold_zones = 0;
+            let mut done = vec![false; w.zones.len()];
             let mut reached: [Vec<f64>; 5] = Default::default();
             while w.phase == Phase::Play {
                 w.step();
@@ -37,7 +40,12 @@ fn main() {
                         Event::Stall { .. } => stalls += 1,
                         Event::Wipe { .. } => wipes += 1,
                         Event::Tier { tier, .. } => reached[tier as usize].push(secs),
-                        Event::Done { shares, .. } => {
+                        Event::Done { zone, shares, .. } => {
+                            first_zone.get_or_insert(secs);
+                            if gold_zone(w.round, &done) == Some(zone as usize) {
+                                gold_zones += 1;
+                            }
+                            done[zone as usize] = true;
                             zones += 1;
                             last_zone = secs;
                             zone_points += shares.iter().map(|s| s.points).sum::<u32>();
@@ -57,7 +65,7 @@ fn main() {
             };
             let times: Vec<String> = reached[1..].iter_mut().map(med).collect();
             println!(
-                "{:<11}{:>6.0}{:>5}{:>7}{:>6.0}%{:>6.0}%{:>7.0}  {:<16}{:>6}{:>6}  {:<15} last zone {last_zone:.0}s, snow% each 30s: {}",
+                "{:<11}{:>6.0}{:>5}{:>7}{:>6.0}%{:>6.0}%{:>7.0}  {:<16}{:>6}{:>6}  {:<15} {gold_zones} gold, first/last zone {:.0}/{last_zone:.0}s, snow% each 30s: {}",
                 w.map().id,
                 secs,
                 if w.sun.is_some() { "yes" } else { "" },
@@ -69,6 +77,7 @@ fn main() {
                 stalls,
                 wipes,
                 times.join(" "),
+                first_zone.unwrap_or_default(),
                 left.join(" ")
             );
         }

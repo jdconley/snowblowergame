@@ -270,3 +270,73 @@ fn fires_pay_burn_down_and_bank_up_when_overfull() {
     }
     assert_eq!(w.fires[0], 0.0, "burned down");
 }
+
+#[test]
+fn the_first_pass_from_every_spawn_reaches_a_zone() {
+    let mut w = World::new(1);
+    w.join(42, false).unwrap();
+    let mut missed = Vec::new();
+    for map in 0..w.maps.len() {
+        for (x, y, h) in w.maps[map].spawns.clone() {
+            w.start_round(map);
+            place(&mut w, 1, x, y, h, 0, 4);
+            for _ in 0..5 * TICK_HZ {
+                w.step();
+            }
+            if !w.zones.iter().any(|z| z.by[1] > 0) {
+                missed.push((w.map().name.to_string(), x, y, w.players[1].as_ref().unwrap().body));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn gold_rotates_only_on_capture_and_pays_every_contributor() {
+    let mut w = world(0, 2);
+    let gold = w.gold.unwrap();
+    assert!(w.zones[gold].found);
+    let other = (gold + 1) % w.zones.len();
+    for &i in &w.zones[other].cells {
+        w.cells[i as usize] = 1 << 4;
+    }
+    recount(&mut w);
+    w.step();
+    assert!(w.zones[other].done);
+    assert_eq!(w.gold, Some(gold));
+    let size = w.zones[gold].cells.len();
+    for (k, &i) in w.zones[gold].cells.iter().enumerate() {
+        w.cells[i as usize] = if k < size / 2 { 1 << 4 } else { 2 << 4 };
+    }
+    recount(&mut w);
+    w.step();
+    let shares = w
+        .events
+        .iter()
+        .find_map(|e| match e {
+            Event::Done { zone, shares, .. } if *zone as usize == gold => Some(shares),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(shares.len(), 2);
+    for share in shares {
+        assert!((share.points as f64 - size as f64 * ZONE_VALUE * GOLD_MULTIPLIER / 2.0).abs() <= 1.0);
+    }
+    let next = w.gold.unwrap();
+    assert!(w.zones[next].found && !w.zones[next].done);
+    assert_eq!(gold_zone(w.round, &vec![true; w.zones.len()]), None);
+    audit(&w);
+}
+
+#[test]
+fn late_arrivals_get_reach_but_no_free_score() {
+    let mut w = World::new(1);
+    for (seconds, tier) in [(0, 0), (20, 1), (60, 2)] {
+        w.tick = seconds * TICK_HZ;
+        let s = w.join(42, false).unwrap();
+        let p = w.players[s as usize].as_ref().unwrap();
+        assert_eq!((p.tier, p.xp, p.score), (tier, TIERS[tier].xp, 0.0));
+    }
+    w.start_round(1);
+    assert!(w.players.iter().flatten().all(|p| p.tier == 0 && p.xp == 0.0));
+}

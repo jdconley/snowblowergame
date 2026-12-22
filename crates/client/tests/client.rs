@@ -294,3 +294,119 @@ fn without_a_mouse_the_camera_leads_and_nothing_points() {
         assert!(mid.0 > 8.99 && mid.0 < 119.01 && mid.1 > 8.99 && mid.1 < 125.51, "{mid:?}");
     }
 }
+
+#[test]
+fn a_touch_player_starts_facing_the_first_zone_before_steering() {
+    for seed in 1..=12 {
+        let mut g = Game::new(seed);
+        g.solo(12);
+        g.frame(DT);
+        let facing = g.own.body.h;
+        assert_eq!(g.want, facing);
+        let hud: serde_json::Value = serde_json::from_str(&snowblower_client::hud::json(&g)).unwrap();
+        assert_eq!(hud["me"]["steered"], false);
+        assert!(hud["focus"]["angle"].is_number());
+        assert_eq!(hud["zones"].as_array().unwrap().iter().filter(|z| z["gold"] == true).count(), 1);
+        for _ in 0..4 * TICK_HZ {
+            g.frame(DT);
+        }
+        assert_eq!(g.want, facing);
+    }
+}
+
+#[test]
+fn only_played_results_bank_a_chain_and_replaying_results_cannot_double_pay() {
+    use snowblower_sim::wire::Text;
+    use snowblower_sim::world::{Event, Result, Share};
+    let msg = |e| serde_json::to_string(&Text::Event { e: &e }).unwrap();
+    let hud = |game: &Game| serde_json::from_str::<serde_json::Value>(&snowblower_client::hud::json(game)).unwrap();
+    let mut g = Game::new(9);
+    g.text(&msg(Event::Over { results: vec![Result { slot: 1, score: 500, session: 500, streak: 1 }] }));
+    assert_eq!(hud(&g)["career"]["rounds"], 0);
+    g.solo(12);
+    g.frame(DT);
+    let slot = g.you;
+    for zone in [0, 1] {
+        g.text(&msg(Event::Done { zone, slot, finisher: slot, shares: vec![Share { slot, points: 250 }] }));
+    }
+    assert_eq!(hud(&g)["chain"]["count"], 2);
+    assert_eq!(hud(&g)["career"]["xp"], 0);
+    let over = msg(Event::Over { results: vec![Result { slot, score: 500, session: 500, streak: 1 }] });
+    g.text(&over);
+    g.text(&over);
+    let h = hud(&g);
+    assert_eq!(h["career"]["rounds"], 1);
+    assert_eq!(h["career"]["wins"], 1);
+    assert_eq!(h["reward"]["chainXp"], 10);
+    assert_eq!(h["reward"]["unlocked"], "Glacier");
+    g.solo(12);
+    let h = hud(&g);
+    assert!(h["reward"].is_null() && h["chain"].is_null());
+    assert_eq!(h["career"]["best"], 500);
+}
+
+#[test]
+fn local_motion_spans_every_display_frame() {
+    use snowblower_sim::drive::wrap;
+    for fps in [120, 60, 90] {
+        let mut g = Game::new(8);
+        g.scene.view = (402.0, 874.0);
+        g.solo(12);
+        g.auto_chute = true;
+        let dt = 1.0 / fps as f64;
+        g.frame(DT);
+        // Hold the stick in a continuous turn. Measure rendered poses, not just tick endpoints.
+        let start = g.want;
+        let mut still = 0;
+        let mut worst_turn = 0.0_f64;
+        let mut peak = 0.0_f64;
+        for k in 0..fps * 2 {
+            g.want = wrap(start + k as f64 * dt * 2.0);
+            let a = g.own_pose();
+            g.frame(dt);
+            let b = g.own_pose();
+            if k >= fps / 2 {
+                let turn = wrap(b.h - a.h).abs();
+                still += usize::from(turn < 0.001);
+                worst_turn = worst_turn.max(turn);
+                peak = peak.max((b.x - a.x).hypot(b.y - a.y));
+            }
+        }
+        println!("{fps} Hz: {still} frozen headings, peak step {peak:.4} m, peak turn {worst_turn:.4} rad");
+        assert!(still == 0 && worst_turn < 3.0 * dt && peak < 15.0 * dt);
+    }
+}
+
+#[test]
+fn local_motion_is_continuous_across_mid_frame_acknowledgements() {
+    let mut arena = Arena::new("test", 11);
+    let mut g = Game::new(5);
+    g.online();
+    for o in arena.connect(7, 3, None).unwrap().into_iter().chain(arena.tick()) {
+        deliver(&mut g, &o.data);
+    }
+    for k in 0..40 {
+        g.want = snowblower_sim::drive::wrap(g.want + 0.12);
+        g.frame(DT);
+        for m in g.out.drain(..) {
+            arena.message(7, &m);
+        }
+        let delay = DT * (k % 6) as f64 / 6.0;
+        g.frame(delay);
+        let before = g.own_pose();
+        for o in arena.tick() {
+            deliver(&mut g, &o.data);
+        }
+        let after = g.own_pose();
+        assert!((before.x - after.x).hypot(before.y - after.y) < 1e-8, "{k}: {before:?} → {after:?}");
+        assert!(snowblower_sim::drive::wrap(before.h - after.h).abs() < 1e-8);
+        // The next input is sent on the next tick.
+        g.frame(DT - delay);
+        for m in g.out.drain(..) {
+            arena.message(7, &m);
+        }
+        for o in arena.tick() {
+            deliver(&mut g, &o.data);
+        }
+    }
+}

@@ -1,11 +1,13 @@
 import SwiftUI
 
-// Municipal snow removal: reflective signs, highway gothic, safety orange.
+// Ski resort signs and rally graphics.
 extension Color {
     static let orangeSign = Color(hex: 0xFF6A13)
-    static let asphalt = Color(hex: 0x23272E)
-    static let yellowSign = Color(hex: 0xFFC72C)
-    static let snow = Color(hex: 0xF7FAFD)
+    static let asphalt = Color(hex: 0x0D2345)
+    static let yellowSign = Color(hex: 0xFFCC36)
+    static let snow = Color(hex: 0xF3FBFF)
+    static let ice = Color(hex: 0x84EAFF)
+    static let rallyBlue = Color(hex: 0x1161BA)
     static let redSign = Color(hex: 0xC8202C)
     static let greenSign = Color(hex: 0x0B6B44)
 

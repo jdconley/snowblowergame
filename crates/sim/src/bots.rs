@@ -182,7 +182,7 @@ pub fn think(w: &World, slot: usize, b: &mut Brain, rng: &mut Rng) -> (f64, u8) 
     }
     let done = b.goal.is_some_and(|z| w.zones[z].done);
     if done || w.tick >= b.plan_at {
-        b.goal = pick_goal(w, slot, b.goal, rng);
+        b.goal = pick_goal(w, slot, b, rng);
         b.plan_at = w.tick + 60 + rng.below(60) as u32;
     }
     if w.tick >= b.steer_at {
@@ -200,7 +200,7 @@ fn blocked(w: &World, x: f64, y: f64) -> bool {
     cell_at(x, y).is_none_or(|i| w.raster.solid[i])
 }
 
-fn pick_goal(w: &World, slot: usize, now: Option<usize>, rng: &mut Rng) -> Option<usize> {
+fn pick_goal(w: &World, slot: usize, b: &Brain, rng: &mut Rng) -> Option<usize> {
     let p = w.players[slot].as_ref()?;
     let mut best = (0.0, None);
     for (z, zone) in w.zones.iter().enumerate() {
@@ -214,7 +214,11 @@ fn pick_goal(w: &World, slot: usize, now: Option<usize>, rng: &mut Rng) -> Optio
         // Near, mine, nearly finished and not huge for a small machine.
         let fit = 1.0 / (1.0 + size / (600.0 + 900.0 * p.tier as f64));
         let mut v = (0.35 + 1.3 * mine + 0.7 * (1.0 - left)) * fit / (dist + 12.0) * rng.range(0.7, 1.3);
-        if now == Some(z) {
+        // Bolder opponents converge on the gold zone. Others work the edges.
+        if w.gold == Some(z) {
+            v *= 1.0 + b.spite;
+        }
+        if b.goal == Some(z) {
             v *= 1.6;
         }
         if v > best.0 {
@@ -250,6 +254,17 @@ fn steer(w: &World, slot: usize, b: &Brain, rng: &mut Rng) -> f64 {
         let inside = cell_at(x, y).is_some_and(|i| w.raster.zone[i] as usize == g + 1);
         if !inside && w.nav.distance(g, x, y) > 1.5 {
             return w.nav.heading(g, x, y).unwrap_or(b.want);
+        }
+    } else if w.sun.is_some() {
+        // Once all the zones are locked, race for the double-value fires.
+        // Stop following the field within throwing range to find fresh snow.
+        let fires = w.zones.len()..w.zones.len() + w.fires.len();
+        let nearest = fires.map(|f| (f, w.nav.distance(f, x, y))).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((f, distance)) = nearest
+            && distance > tier.range
+            && let Some(heading) = w.nav.heading(f, x, y)
+        {
+            return heading;
         }
     }
     // Look around for the richest lane.
@@ -307,6 +322,7 @@ fn aim(w: &World, slot: usize, b: &Brain, rng: &mut Rng) -> u8 {
     let Some(p) = &w.players[slot] else { return b.chute };
     let tier = &TIERS[p.tier];
     let fires = &w.map().fires;
+    let leader = w.players.iter().flatten().map(|q| q.score.round() as u32).max().unwrap_or(0);
     let mut best = (f64::MIN, b.chute);
     for (k, rel) in CHUTE_ANGLES.iter().enumerate() {
         let (x, y, d) = w.throw(p.body.x, p.body.y, p.body.h + rel, tier.range);
@@ -321,7 +337,7 @@ fn aim(w: &World, slot: usize, b: &Brain, rng: &mut Rng) -> u8 {
             v -= 0.6;
         }
         if fires.iter().any(|f| (f.x - x).hypot(f.y - y) < FIRE_RADIUS + 0.4) {
-            v += 4.0;
+            v += if w.sun.is_some() { 8.0 } else { 4.0 };
         }
         if let Some(i) = cell_at(x, y) {
             let z = w.raster.zone[i] as usize;
@@ -347,6 +363,9 @@ fn aim(w: &World, slot: usize, b: &Brain, rng: &mut Rng) -> u8 {
             let t = FLIGHT_BASE + FLIGHT_PER_M * d;
             let (qx, qy) = (q.body.x + q.body.h.cos() * q.body.v * t, q.body.y + q.body.h.sin() * q.body.v * t);
             if (qx - x).hypot(qy - y) < tier.splash + 2.0 {
+                if leader > 0 && q.score.round() as u32 == leader {
+                    v += 2.0 * b.spite;
+                }
                 v += 0.8 + 3.0 * b.spite + if q.status == Status::Stalled { 1.5 } else { 0.0 };
             }
         }

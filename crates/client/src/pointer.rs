@@ -34,9 +34,9 @@ impl Pointer {
         self.held == Held::Mouse
     }
 
-    /// There's a mouse, but nothing has steered yet. Never so on iOS, which doesn't mention one.
+    /// Until any input, keep the spawn heading on touch screens as well as with a mouse.
     pub fn waiting(&self) -> bool {
-        self.held == Held::Fresh && self.at.is_some()
+        self.held == Held::Fresh
     }
 
     /// A new game: wherever the cursor was left means nothing until it moves.

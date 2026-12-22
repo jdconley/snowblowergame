@@ -1,4 +1,48 @@
 import MetalKit
+import Synchronization
+
+// Metal invokes completion and presentation handlers on its own threads.
+private nonisolated struct FrameSamples: Sendable {
+    var gpuTime = 0.0
+    var completed = 0
+    var start = 0.0
+    var presented = 0
+    var fps = 0
+
+    mutating func recordPresentation(_ t: Double) {
+        guard t > start else { return }
+        if start == 0 {
+            start = t
+            return
+        }
+        presented += 1
+        if t - start >= 1 {
+            fps = Int((Double(presented) / (t - start)).rounded())
+            start = t
+            presented = 0
+        }
+    }
+}
+
+struct RenderResolution {
+    private var scale: CGFloat = 1
+
+    /// GPU time as a fraction of the frame budget, or zero between samples.
+    mutating func apply(to view: MTKView, displayScale: CGFloat, gpuLoad: Double) {
+        // Leave headroom for compositing. Separate thresholds avoid oscillating
+        // around the frame budget. The HUD and touch layer stay at native scale.
+        if gpuLoad > 0.82 {
+            scale = max(0.6, scale - 0.1)
+        } else if gpuLoad > 0 && gpuLoad < 0.55 {
+            scale = min(1, scale + 0.05)
+        }
+        // Setting drawableSize also changes MTKView.contentScaleFactor. Using it
+        // as the next frame's baseline would repeatedly shrink the same image.
+        let pixels = displayScale * scale
+        let size = CGSize(width: (view.bounds.width * pixels).rounded(), height: (view.bounds.height * pixels).rounded())
+        if size != view.drawableSize { view.drawableSize = size }
+    }
+}
 
 /// Draws what the core lays out: shadows, ground, buildings, machines, snow, spray.
 final class Renderer {
@@ -15,6 +59,34 @@ final class Renderer {
     private let shadows: MTLTexture
     private let turns = DispatchSemaphore(value: 3)
     private var turn = 0
+    private var samples = FrameMeter()
+    private var resolution = RenderResolution()
+    var targetFPS = 60.0
+    private(set) var fps = 0
+
+    // A new box on resume keeps callbacks from the previous match out of these samples.
+    private nonisolated final class FrameMeter: Sendable {
+        let frames = Mutex(FrameSamples())
+    }
+
+    func resetTiming() {
+        samples = FrameMeter()
+        resolution = RenderResolution()
+        fps = 0
+    }
+
+    private func sizeDrawable(_ view: MTKView, displayScale: CGFloat) {
+        let (rate, load) = samples.frames.withLock { data -> (Int, Double) in
+            guard data.completed >= 60 else { return (data.fps, 0) }
+            let average = data.gpuTime / Double(data.completed)
+            data.completed = 0
+            data.gpuTime = 0
+            return (data.fps, average)
+        }
+        fps = rate
+        resolution.apply(to: view, displayScale: displayScale, gpuLoad: load * targetFPS)
+    }
+
     /// Per frame in flight: uniforms, instances, particles, snow rows.
     private var pools: [[MTLBuffer?]] = Array(repeating: Array(repeating: nil, count: 4), count: 3)
 
@@ -36,7 +108,8 @@ final class Renderer {
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
         view.depthStencilStorageMode = .memoryless
-        view.sampleCount = 4
+        view.autoResizeDrawable = false
+        view.sampleCount = device.supportsTextureSampleCount(2) ? 2 : 4
         view.clearColor = MTLClearColor(red: 0.87, green: 0.91, blue: 0.96, alpha: 1)
 
         func pipeline(_ v: String, _ f: String?, blends: Bool = false) throws -> MTLRenderPipelineState {
@@ -45,7 +118,7 @@ final class Renderer {
             d.depthAttachmentPixelFormat = .depth32Float
             if let f {
                 d.fragmentFunction = library.makeFunction(name: f)
-                d.rasterSampleCount = 4
+                d.rasterSampleCount = view.sampleCount
                 let c = d.colorAttachments[0]
                 c?.pixelFormat = .bgra8Unorm
                 if blends {
@@ -96,6 +169,10 @@ final class Renderer {
     }
 
     func draw(_ view: MTKView, _ core: Core) {
+        guard let screen = view.window?.windowScene?.screen, !view.bounds.isEmpty else {
+            snowWhole = true
+            return
+        }
         let info = core.info
         if info.world != worldVersion {
             worldVersion = info.world
@@ -103,13 +180,26 @@ final class Renderer {
             world = b.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: b.count) }
             snowWhole = true
         }
-        turns.wait()
+        // Don't block thumb input if the GPU is still using all three buffers.
+        guard turns.wait(timeout: .now()) == .success else {
+            snowWhole = true
+            return
+        }
+        sizeDrawable(view, displayScale: screen.scale)
         turn = (turn + 1) % 3
         guard let cmd = queue.makeCommandBuffer(), let world else {
             turns.signal()
             return
         }
-        cmd.addCompletedHandler { [turns] _ in turns.signal() }
+        cmd.addCompletedHandler { [turns, samples] command in
+            turns.signal()
+            let seconds = command.gpuEndTime - command.gpuStartTime
+            guard seconds > 0 else { return }
+            samples.frames.withLock {
+                $0.gpuTime += seconds
+                $0.completed += 1
+            }
+        }
         defer { cmd.commit() }
 
         let scene = fill(0, core.bytes(.uniforms))
@@ -195,6 +285,12 @@ final class Renderer {
             e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: particles.count / 32)
         }
         e.endEncoding()
+        #if !targetEnvironment(simulator)
+        drawable.addPresentedHandler { [samples] shown in
+            let time = shown.presentedTime
+            samples.frames.withLock { $0.recordPresentation(time) }
+        }
+        #endif
         cmd.present(drawable)
     }
 }
