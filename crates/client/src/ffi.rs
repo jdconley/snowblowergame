@@ -107,18 +107,18 @@ pub unsafe extern "C" fn sb_viewport(c: *mut Client, w: f32, h: f32) {
     unsafe { get(c) }.game.scene.view = (w, h);
 }
 
-/// Heads in a direction on the screen, y down, and takes steering from the mouse.
+/// Takes steering from the mouse and returns the assisted stick angle in screen radians.
 ///
 /// # Safety
 /// `c` from `sb_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sb_steer(c: *mut Client, dx: f32, dy: f32) {
+pub unsafe extern "C" fn sb_steer(c: *mut Client, dx: f32, dy: f32) -> f32 {
     // SAFETY: as documented.
     let g = &mut unsafe { get(c) }.game;
     g.pointer.yield_to_other();
-    if let Some(h) = Scene::heading(dx as f64, dy as f64) {
-        g.want = h;
-    }
+    let Some(angle) = Scene::stick_angle(dx as f64, dy as f64) else { return 0.0 };
+    g.want = Scene::heading(angle.cos(), angle.sin()).unwrap_or(g.want);
+    angle as f32
 }
 
 /// The mouse has moved to here, in the viewport's units with y down. `pointer` decides when that steers.
@@ -131,6 +131,16 @@ pub unsafe extern "C" fn sb_mouse(c: *mut Client, x: f32, y: f32) {
     unsafe { get(c) }.game.pointer.moved(x, y);
 }
 
+/// Resume automatic aim until the next manual chute input.
+///
+/// # Safety
+/// `c` from `sb_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sb_auto_chute(c: *mut Client) {
+    // SAFETY: as documented.
+    unsafe { get(c) }.game.auto_chute = true;
+}
+
 /// Turns the chute to one of its five angles, left to right.
 ///
 /// # Safety
@@ -139,6 +149,7 @@ pub unsafe extern "C" fn sb_mouse(c: *mut Client, x: f32, y: f32) {
 pub unsafe extern "C" fn sb_chute(c: *mut Client, to: i32) {
     // SAFETY: as documented.
     let c = unsafe { get(c) };
+    c.game.auto_chute = false;
     c.game.chute = to.clamp(0, 4) as u8;
     c.hud_at = 0.0;
 }
@@ -260,4 +271,140 @@ pub unsafe extern "C" fn sb_ptr(c: *mut Client, kind: u32) -> *const u8 {
 pub unsafe extern "C" fn sb_len(c: *mut Client, kind: u32) -> usize {
     // SAFETY: as documented.
     buffer(unsafe { get(c) }, kind).1
+}
+
+/// Restore device-local progress once at startup.
+///
+/// # Safety
+/// `c` from `sb_new`; `ptr` readable for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sb_restore(c: *mut Client, ptr: *const u8, len: usize) {
+    if len == 0 {
+        return;
+    }
+    // SAFETY: as documented.
+    let (c, bytes) = unsafe { (get(c), std::slice::from_raw_parts(ptr, len)) };
+    c.game.career.restore(bytes);
+    c.hud_at = 0.0;
+}
+
+/// # Safety
+/// `c` from `sb_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sb_skin(c: *mut Client, skin: u32) {
+    // SAFETY: as documented.
+    let c = unsafe { get(c) };
+    c.game.career.equip(skin);
+    c.hud_at = 0.0;
+}
+
+/// Equip a chute style by its index in the career profile.
+///
+/// # Safety
+/// `c` from `sb_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sb_strategy(c: *mut Client, index: u32) {
+    // SAFETY: as documented.
+    let c = unsafe { get(c) };
+    c.game.career.select(index);
+    c.hud_at = 0.0;
+}
+
+/// Advance from the live selection, even when two taps arrive within one HUD frame.
+///
+/// # Safety
+/// `c` from `sb_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sb_cycle_strategy(c: *mut Client) {
+    // SAFETY: as documented.
+    let c = unsafe { get(c) };
+    if c.game.mode != Mode::Watch && !c.game.snap.over && c.game.you != 0 {
+        c.game.career.cycle_strategy();
+        c.hud_at = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use snowblower_sim::config::DT;
+
+    #[test]
+    fn stick_arrow_and_course_agree_through_a_wobbly_pass_and_a_turn() {
+        // SAFETY: the test owns the client for the full sequence.
+        unsafe {
+            let c = sb_new(42, 0);
+            sb_mode(c, 1, 0);
+            sb_frame(c, DT);
+            for jitter in -8..=8 {
+                assert_eq!(sb_steer(c, 42.0, jitter as f32), 0.0);
+                assert_eq!(get(c).game.want, 0.0);
+                sb_frame(c, DT);
+            }
+            let diagonal = sb_steer(c, -42.0, -42.0);
+            assert!((diagonal + 3.0 * std::f32::consts::FRAC_PI_4).abs() < 1e-6);
+            assert_eq!(get(c).game.want, Scene::heading(-1.0, -1.0).unwrap());
+            sb_steer(c, 6.0, -42.0);
+            sb_frame(c, DT * 2.0);
+            assert_eq!(get(c).game.want, -std::f64::consts::FRAC_PI_2);
+            drop(Box::from_raw(c));
+        }
+    }
+
+    #[test]
+    fn quick_taps_preserve_steering_and_save_the_latest_strategy() {
+        // SAFETY: The test owns the client and save for the full sequence.
+        unsafe {
+            let c = sb_new(42, 0);
+            let save = br#"{"xp":225}"#;
+            sb_restore(c, save.as_ptr(), save.len());
+            sb_mode(c, 1, 0);
+            sb_auto_chute(c);
+            sb_frame(c, DT * 3.0);
+            sb_steer(c, 0.0, -1.0);
+            let want = get(c).game.want;
+            sb_cycle_strategy(c);
+            sb_cycle_strategy(c);
+            sb_frame(c, DT);
+            assert_eq!(get(c).game.want, want);
+            assert!(get(c).game.auto_chute);
+            let hud: serde_json::Value = serde_json::from_slice(&get(c).hud).unwrap();
+            assert_eq!(hud["career"]["strategy"], "defense");
+            let saved: serde_json::Value = serde_json::from_str(hud["career"]["save"].as_str().unwrap()).unwrap();
+            assert_eq!(saved["strategy"], "defense");
+            get(c).game.snap.over = true;
+            sb_cycle_strategy(c);
+            assert_eq!(get(c).game.career.strategy(), crate::career::Strategy::Defense);
+            drop(Box::from_raw(c));
+        }
+    }
+
+    #[test]
+    fn manual_override_holds_until_release_without_changing_steering() {
+        // SAFETY: This test owns the client returned by sb_new for the entire sequence.
+        unsafe {
+            let c = sb_new(42, 0);
+            sb_mode(c, 1, 0);
+            sb_viewport(c, 390.0, 844.0);
+            sb_auto_chute(c);
+            sb_frame(c, DT * 3.0);
+            sb_steer(c, -1.0, 0.0);
+            let want = get(c).game.want;
+            sb_chute(c, 2);
+            for _ in 0..15 {
+                sb_frame(c, DT);
+                assert_eq!(get(c).info[10], 2);
+                assert!(!get(c).game.auto_chute);
+            }
+            sb_auto_chute(c);
+            let mut moved = false;
+            for _ in 0..15 {
+                sb_frame(c, DT);
+                assert_eq!(get(c).game.want, want);
+                moved |= get(c).info[10] != 2;
+            }
+            assert!(moved);
+            drop(Box::from_raw(c));
+        }
+    }
 }

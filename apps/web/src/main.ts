@@ -1,10 +1,12 @@
 import "@fontsource-variable/overpass/wght.css";
 import "./style.css";
+import "./lobby.css";
 import { Sound } from "./audio";
-import { Buf, Core, Info, Mode } from "./core";
+import { Buf, type Career, Core, Info, Mode } from "./core";
 import { el, icon, put } from "./dom";
 import { GameHud } from "./hud";
 import { Input } from "./input";
+import { Lobby } from "./lobby";
 import { Net } from "./net";
 import { Renderer } from "./render";
 
@@ -24,25 +26,12 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
   const view = new Renderer(canvas, core);
   const sound = new Sound();
 
-  // The title: a road sign over a game the bots are already playing.
+  let save = localStorage.getItem("career");
+  if (save) core.restore(save);
+  core.frame(0);
   let name = Number(localStorage.getItem("name") ?? Math.floor(Math.random() * 1024)) & 1023;
-  const plate = el("span");
-  const dice = el("button", "tool", icon("dice"));
-  dice.ariaLabel = dice.title = "Another name";
-  const play = el("button", "go", "Play");
-  const offline = el("button", "quiet", "Play offline");
-  const note = el("p", "note");
-  const hint = el("p", "hint");
-  const title = el(
-    "main",
-    "title on",
-    el("div", "sign", el("h1", "", "Snowblower"), el("p", "", "Clear the most snow. Throw it at everyone else.")),
-    el("div", "plate", plate, dice),
-    play,
-    note,
-    offline,
-    hint,
-  );
+  const lobby = new Lobby(core);
+  const { root: title, name: plate, dice, play, offline, note } = lobby;
 
   let emoting = 0;
   const emote = (e: number): void => {
@@ -52,7 +41,7 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
   };
   const hud = new GameHud(core, emote);
   ui.append(hud.root, title);
-  const input = new Input(core, hud.pad, { stick: hud.stick, dial: hud.dial }, () => hud.update(core.hud()), emote);
+  const input = new Input(core, hud.pad, { stick: hud.stick, dial: hud.dial }, emote);
 
   const showName = (): void => {
     put(plate, core.name(name));
@@ -71,13 +60,14 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
     title.classList.toggle("on", !on);
     hud.root.classList.toggle("on", on);
     title.inert = on;
-    input.reset(on);
+    input.reset(on, core.hud().career);
+    if (!on) sound.engine(0, 0, 0, 0);
   };
   const toTitle = (why = ""): void => {
     core.mode(Mode.Watch);
+    core.frame(0);
     show(false);
-    play.disabled = false;
-    put(play, "Play");
+    lobby.busy(false);
     put(note, why);
   };
 
@@ -91,15 +81,14 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
       core.text(t);
     },
     binary: (b) => core.binary(b),
-    waiting: () => (playing ? hud.say("Reconnecting") : put(play, "Connecting")),
+    waiting: () => (playing ? hud.say("Reconnecting") : lobby.busy(true)),
     gone(why) {
       toTitle(why === "idle" ? "You stepped away." : "Can't reach the server.");
     },
   });
   const join = (): void => {
     sound.start();
-    play.disabled = true;
-    put(play, "Connecting");
+    lobby.busy(true);
     put(note, "");
     core.mode(Mode.Online);
     net.join(name, wanted);
@@ -112,22 +101,28 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
     core.mode(Mode.Solo, name);
     show(true);
   };
+  hud.cycle.onclick = () => input.cycleStrategy();
   hud.leave.onclick = () => {
     net.leave();
     wanted = "";
     history.replaceState(null, "", "/");
     toTitle();
   };
-  hud.showSound(sound.on);
-  hud.sound.onclick = () => {
-    sound.toggle();
+  const showSound = (): void => {
     hud.showSound(sound.on);
+    lobby.sound.replaceChildren(icon(sound.on ? "sound" : "mute"));
+    lobby.sound.ariaPressed = String(sound.on);
+  };
+  showSound();
+  lobby.sound.onclick = hud.sound.onclick = () => {
+    sound.toggle();
+    showSound();
     hud.sound.blur();
   };
   hud.invite.onclick = async () => {
     const url = `${location.origin}/?a=${net.arena}`;
     try {
-      if (input.touch && navigator.share) await navigator.share({ title: "Snowblower", url });
+      if (input.touch && navigator.share) await navigator.share({ title: "Plowdown", url });
       else {
         await navigator.clipboard.writeText(url);
         hud.toast("Invite link copied", "info");
@@ -139,18 +134,33 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
   };
 
   addEventListener("keydown", (e) => {
-    if (e.code === "Enter" && !playing && !play.disabled && document.activeElement !== offline) join();
+    if (e.code === "Enter" && !playing && !play.disabled && document.activeElement === document.body && !e.repeat) join();
   });
   addEventListener("resize", () => view.resize());
   document.addEventListener("visibilitychange", () => sound.hush(document.hidden));
   view.resize();
 
+  const persist = (career: Career): void => {
+    if (save === career.save) return;
+    save = career.save;
+    localStorage.setItem("career", save);
+    lobby.update(career);
+  };
   let last = performance.now();
   let hudVersion = 0;
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
     const ms = Math.max(0, now - last);
     last = now;
+    // The lobby artwork covers the arena. Refresh its saved profile only on changes.
+    if (!playing) {
+      const next = core.u32(Buf.Info)[Info.Hud] ?? 0;
+      if (hudVersion !== next) {
+        hudVersion = next;
+        persist(core.hud().career);
+      }
+      return;
+    }
     input.frame();
     core.frame(ms / 1000);
     for (const b of core.packets()) net.send(b);
@@ -164,21 +174,16 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
         net.arena = h.arena;
         net.resume = h.resume;
       }
+      input.manualReady = h.career.manualReady;
       hud.root.classList.toggle("touch", input.touch);
+      hud.root.classList.toggle("one-thumb", input.touch && input.oneThumb);
       hud.root.classList.toggle("solo", h.mode === "solo");
-      put(
-        hint,
-        input.touch
-          ? "Left thumb steers. Right thumb aims the chute."
-          : "WASD or arrows steer. Q and E turn the chute. Or point and click with the mouse.",
-      );
-      if (playing) hud.update(h);
+      persist(h.career);
+      hud.update(h);
     }
-    if (playing) {
-      hud.frame();
-      const [speed = 0, blow = 0, tier = 0, jam = 0] = core.f32(Buf.Levels);
-      sound.engine(speed, blow, tier, jam);
-    } else sound.engine(0, 0, 0, 0);
+    hud.frame();
+    const [speed = 0, blow = 0, tier = 0, jam = 0] = core.f32(Buf.Levels);
+    sound.engine(speed, blow, tier, jam);
     view.draw();
     if (ms < 200) view.pace(ms);
   };

@@ -1,17 +1,18 @@
-// Draws the app icon from icon.svg, and unpacks the web client's copy of Overpass into a font file iOS can
+// Makes the web icon from the full-size iOS artwork, and unpacks the web client's copy of Overpass into a font file iOS can
 // bundle. Run from apps/ios: swift art/make.swift
 import AppKit
 import CoreText
 
-let side = 1024
-guard let art = NSImage(contentsOfFile: "art/icon.svg"),
+let side = 180
+guard let art = NSImage(contentsOfFile: "App/Assets.xcassets/AppIcon.appiconset/icon.png"),
       let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
 else { fatalError("no icon") }
+ctx.interpolationQuality = .high
 NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
 art.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
 let png = NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
-try png.write(to: URL(filePath: "App/Assets.xcassets/AppIcon.appiconset/icon.png"))
+try png.write(to: URL(filePath: "../web/public/snowblower.png"))
 
 let woff = URL(filePath: "../web/node_modules/@fontsource-variable/overpass/files/overpass-latin-wght-normal.woff2")
 guard let all = CTFontManagerCreateFontDescriptorsFromURL(woff as CFURL), CFArrayGetCount(all) > 0 else {

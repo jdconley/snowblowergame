@@ -1,7 +1,18 @@
-# Snowblower
+# Plowdown
 
-Clear the most snow. Throw it at everyone else. A multiplayer game for the web and iOS, at
-[snowblower.conleychaos.com](https://snowblower.conleychaos.com). The design is in [docs/GDD.md](docs/GDD.md).
+Clear zones. Bury rivals. Take the crown. A multiplayer snow-clearing game for the web and iOS.
+[Play the deployed build](https://snowblower.conleychaos.com) or read the [current rules and design notes](docs/plowdown.md).
+The [original gameplay prototype](docs/GDD.md) describes the starting point.
+
+On touch screens, drag anywhere with one thumb to steer. The chute aims automatically.
+At level 2, tap the strategy button during a match to cycle through **Balanced**, **Offense**
+and **Defense**. Your choice carries over to the Garage and your next match.
+At level 3, drag a second finger to aim temporarily or equip **Manual** for split controls.
+You can keep **Balanced** at every level.
+
+On desktop, use WASD, arrows or the mouse to steer. Q/E or the mouse buttons take over aiming.
+Press R to resume your automatic strategy. **Play offline** starts a bot match.
+Replay the first-match tips in **How to play**.
 
 ## What's where
 

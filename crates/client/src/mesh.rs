@@ -2,7 +2,7 @@
 //! draw these same triangles.
 //!
 //! Model space: +x is forward, +y is up, +z is right. A vertex is 16 bytes: position in 1/128 m (3 x i16),
-//! part (i16), normal (3 x i8), tint flag (i8: 127 takes the instance's colour), colour (3 x u8), glow (u8).
+//! part (i16), normal (3 x i8), tint (i8: 127 primary, -127 accent), colour (3 x u8), glow (u8).
 
 use snowblower_sim::maps::{MapDef, Paint, Solid};
 use snowblower_sim::rng::Rng;
@@ -26,7 +26,7 @@ pub type V3 = [f32; 3];
 pub struct Mesh {
     pub bytes: Vec<u8>,
     part: i16,
-    tint: bool,
+    tint: i8,
     glow: u8,
 }
 
@@ -53,7 +53,11 @@ impl Mesh {
     }
     /// What follows takes the player's colour.
     fn tint(&mut self, on: bool) -> &mut Self {
-        self.tint = on;
+        self.tint = if on { 127 } else { 0 };
+        self
+    }
+    fn accent(&mut self) -> &mut Self {
+        self.tint = -127;
         self
     }
     fn glow(&mut self, g: u8) -> &mut Self {
@@ -80,7 +84,7 @@ impl Mesh {
             for k in n {
                 self.bytes.push(((k / len * 127.0).round() as i8) as u8);
             }
-            self.bytes.push(if self.tint { 127 } else { 0 });
+            self.bytes.push(self.tint as u8);
             self.bytes.extend([(c >> 16) as u8, (c >> 8) as u8, c as u8, self.glow]);
         }
     }
@@ -173,8 +177,8 @@ impl Mesh {
 }
 
 const STEEL: u32 = 0xb9c2cc;
-const DARK: u32 = 0x2f353d;
-const RUBBER: u32 = 0x24282e;
+const DARK: u32 = 0x202e48;
+const RUBBER: u32 = 0x172237;
 const SKIN: u32 = 0xf2bd93;
 /// Snow past the edge of the map, duller so it recedes.
 const BEYOND: u32 = 0xc9d6e6;
@@ -204,12 +208,14 @@ fn person(m: &mut Mesh, x: f32, y: f32, sitting: bool) {
     for z in [-0.34, 0.34] {
         m.boxy([x + 0.54, b + 0.72, z], [0.14, 0.2, 0.2], 0.05, DARK);
     }
-    m.boxy([x + 0.02, b + 0.98, 0.0], [0.42, 0.14, 0.46], 0.06, 0xfff0c9);
+    m.accent().boxy([x + 0.02, b + 0.98, 0.0], [0.56, 0.16, 0.64], 0.06, WHITE).tint(false);
     m.ball([x + 0.02, b + 1.2, 0.0], [0.24, 0.24, 0.24], SKIN);
-    m.boxy([x + 0.25, b + 1.16, 0.0], [0.1, 0.08, 0.08], 0.03, 0xe89b76);
-    m.tint(true).ball([x - 0.02, b + 1.32, 0.0], [0.27, 0.2, 0.27], WHITE);
-    m.tint(false).boxy([x, b + 1.26, 0.0], [0.5, 0.1, 0.52], 0.04, SNOW);
-    m.ball([x - 0.04, b + 1.56, 0.0], [0.1, 0.1, 0.1], SNOW);
+    // An oversized beanie and ski goggles keep the driver readable from above.
+    m.boxy([x + 0.17, b + 1.19, 0.0], [0.28, 0.18, 0.55], 0.07, DARK);
+    m.boxy([x + 0.31, b + 1.2, 0.0], [0.06, 0.1, 0.39], 0.02, 0x5feaff);
+    m.tint(true).ball([x - 0.02, b + 1.39, 0.0], [0.34, 0.26, 0.34], WHITE);
+    m.accent().cyl(1, [x - 0.02, b + 1.27, 0.0], 0.11, 0.36, 0.37, 10, WHITE);
+    m.ball([x - 0.05, b + 1.68, 0.0], [0.14, 0.14, 0.14], WHITE).tint(false);
     m.part(BODY);
 }
 
@@ -223,6 +229,12 @@ fn blower(m: &mut Mesh, front: f32, w: f32, h: f32) -> (f32, f32) {
     m.boxy([front - d / 2.0, h + 0.02, 0.0], [d, 0.1, w], 0.03, WHITE);
     for z in [-1.0, 1.0] {
         m.boxy([front - d / 2.0, h / 2.0 + 0.04, z * (w / 2.0 - 0.04)], [d, h, 0.09], 0.03, WHITE);
+    }
+    // Twin stripes on the blade, visible even at phone size.
+    m.accent();
+    for side in [-1.0, 1.0] {
+        let z = side * w * 0.31;
+        m.flat(back + 0.05, z - w * 0.055, front - 0.05, z + w * 0.055, h + 0.085, WHITE);
     }
     m.tint(false);
     m.boxy([front - 0.08, 0.05, 0.0], [0.2, 0.06, w], 0.02, STEEL);
@@ -246,7 +258,7 @@ fn blower(m: &mut Mesh, front: f32, w: f32, h: f32) -> (f32, f32) {
 fn chute(m: &mut Mesh, x: f32, y: f32, h: f32, r: f32) {
     m.part(CHUTE).cyl(1, [x, y, 0.0], 0.1, r * 1.35, r * 1.35, 10, DARK);
     m.tint(true).cyl(1, [x, y + 0.08, 0.0], h, r, r * 0.86, 8, WHITE);
-    m.boxy([x + r * 0.7, y + h + r * 0.5, 0.0], [r * 2.1, r * 1.1, r * 1.7], r * 0.3, WHITE);
+    m.accent().boxy([x + r * 0.7, y + h + r * 0.5, 0.0], [r * 2.1, r * 1.1, r * 1.7], r * 0.3, WHITE);
     m.tint(false).boxy([x + r * 1.76, y + h + r * 0.5, 0.0], [0.04, r * 0.75, r * 1.3], 0.01, DARK);
     m.part(BODY);
 }
@@ -281,7 +293,7 @@ fn prop(name: &'static str, f: impl FnOnce(&mut Mesh)) -> Model {
 
 /// Every model by name, in the order `models` builds them.
 #[rustfmt::skip]
-pub const NAMES: [&str; 23] = ["shovel", "walk-behind", "two-stage", "rider", "big rider", "car", "truck", "bus", "pine", "tree", "lamp", "hoop", "snowman", "fountain", "firepit", "hedge", "bench", "block", "planter", "pump", "mound", "aim", "house far"];
+pub const NAMES: [&str; 25] = ["shovel", "walk-behind", "two-stage", "rider", "big rider", "car", "truck", "bus", "pine", "tree", "lamp", "hoop", "snowman", "fountain", "firepit", "hedge", "bench", "block", "planter", "pump", "mound", "aim", "house far", "crown", "shield"];
 
 /// The five machines come first, in tier order.
 pub fn models() -> Vec<Model> {
@@ -294,6 +306,7 @@ pub fn models() -> Vec<Model> {
             m.part(BODY).tint(true);
             m.boxy([0.98, 0.3, 0.0], [0.1, 0.55, 1.4], 0.04, WHITE);
             m.boxy([1.04, 0.06, 0.0], [0.22, 0.08, 1.4], 0.03, STEEL);
+            m.accent().boxy([0.98, 0.58, 0.0], [0.16, 0.09, 1.4], 0.025, WHITE);
             m.tint(false);
             m.cyl(0, [0.3, 0.45, 0.0], 0.68, 0.035, 0.035, 6, WOOD);
             ([0.0; 3], [0.7, 0.8])
@@ -379,7 +392,10 @@ pub fn models() -> Vec<Model> {
                 m.cyl(1, [x, 1.2, z], 1.5, 0.05, 0.05, 5, DARK);
             }
             m.tint(true).boxy([-0.62, 2.76, 0.0], [1.7, 0.16, 1.5], 0.07, WHITE);
-            m.tint(false).boxy([-0.68, 2.88, 0.0], [1.4, 0.14, 1.25], 0.06, SNOW);
+            for z in [-0.42, 0.42] {
+                m.accent().flat(-1.34, z - 0.105, 0.1, z + 0.105, 2.86, WHITE);
+            }
+            m.tint(false);
             m.glow(255).cyl(1, [-0.2, 2.9, 0.0], 0.22, 0.13, 0.1, 8, 0xff9a1f).glow(0);
             person(m, -0.7, 1.28, true);
             chute(m, 1.85, 1.25, 0.8, 0.3);
@@ -429,8 +445,14 @@ pub fn models() -> Vec<Model> {
         prop("pine", |m| {
             m.cyl(1, [0.0, 0.0, 0.0], 0.7, 0.2, 0.16, 6, WOOD);
             for (y, r, h) in [(0.5, 1.15, 1.3), (1.25, 0.92, 1.2), (2.0, 0.66, 1.1)] {
-                m.cyl(1, [0.0, y, 0.0], h, r, 0.06, 8, 0x3d7a55);
+                m.cyl(1, [0.0, y, 0.0], h, r, 0.06, 8, 0x147967);
                 m.cyl(1, [0.0, y + h * 0.42, 0.0], h * 0.62, r * 0.62, 0.05, 8, SNOW);
+                for i in 0..6 {
+                    let a = i as f32 * std::f32::consts::FRAC_PI_3 + y;
+                    let c = [0xff5849, 0xffda45, 0x56f6ff][i % 3];
+                    m.glow(255).cyl(1, [a.cos() * r * 0.84, y + 0.12, a.sin() * r * 0.84], 0.13, 0.08, 0.06, 4, c);
+                }
+                m.glow(0);
             }
         }),
         prop("tree", |m| {
@@ -557,18 +579,10 @@ pub fn models() -> Vec<Model> {
         }),
         // Where the chute is aimed: a ring on the snow.
         prop("aim", |m| {
-            m.tint(true).glow(255);
-            let n = 20;
-            for k in 0..n {
-                if k % 5 == 4 {
-                    continue;
-                }
-                let p = |k: usize, r: f32| {
-                    let t = k as f32 / n as f32 * std::f32::consts::TAU;
-                    [t.cos() * r, 0.0, t.sin() * r]
-                };
-                m.quad([p(k, 1.0), p(k + 1, 1.0), p(k + 1, 0.8), p(k, 0.8)], [0.0, -1.0, 0.0], WHITE);
-            }
+            m.glow(255);
+            arc(m, 0.76, 1.04, DARK);
+            m.tint(true);
+            arc(m, 0.82, 0.98, WHITE);
         }),
         prop("house far", |m| {
             m.tint(true).boxy([0.0, 1.5, 0.0], [8.0, 3.0, 7.0], 0.05, WHITE).tint(false);
@@ -578,7 +592,39 @@ pub fn models() -> Vec<Model> {
                 .boxy([2.0, 1.6, 3.5], [1.2, 1.1, 0.1], 0.02, WARM)
                 .glow(0);
         }),
+        prop("crown", |m| {
+            // Tilt the points toward the camera so the crown reads from above.
+            m.glow(175);
+            for (scale, y, c) in [(1.17, -0.03, DARK), (1.0, 0.0, 0xffc11b)] {
+                let p = |x: f32, h: f32| [scale * x, y + scale * h * 0.6, -scale * h * 0.8];
+                let under = [0.0, -1.0, 0.0];
+                m.quad([p(-0.42, -0.26), p(0.42, -0.26), p(0.52, 0.02), p(-0.52, 0.02)], under, c);
+                for side in [-1.0, 1.0] {
+                    m.tri([p(side * 0.42, -0.26), p(side * 0.67, 0.38), p(0.0, -0.26)], under, c);
+                }
+                m.tri([p(-0.37, -0.12), p(0.0, 0.53), p(0.37, -0.12)], under, c);
+            }
+            m.ball([0.0, 0.06, 0.0], [0.11, 0.1, 0.12], 0xf63458);
+        }),
+        prop("shield", |m| {
+            m.glow(255);
+            arc(m, 0.91, 1.0, 0x36dcff);
+            arc(m, 0.89, 0.92, WHITE);
+        }),
     ]
+}
+
+/// Four arcs with a gap between them.
+fn arc(m: &mut Mesh, inner: f32, outer: f32, c: u32) {
+    let p = |k: usize, r: f32| {
+        let t = k as f32 / 36.0 * std::f32::consts::TAU;
+        [t.cos() * r, 0.0, t.sin() * r]
+    };
+    for k in 0..36 {
+        if k % 9 != 8 {
+            m.quad([p(k, outer), p(k + 1, outer), p(k + 1, inner), p(k, inner)], [0.0, -1.0, 0.0], c);
+        }
+    }
 }
 
 /// A snow-covered hip roof over a rectangle, with eaves.
@@ -708,9 +754,15 @@ fn building(m: &mut Mesh, s: &Solid) {
 pub struct World {
     pub mesh: Mesh,
     pub ground: u32,
+    pub fire_radius: f32,
 }
 
 pub fn world(map: &MapDef) -> World {
+    world_with_radius(map, snowblower_sim::config::FIRE_RADIUS as f32)
+}
+
+/// The circle and its inward chevrons match the server's scoring radius.
+pub fn world_with_radius(map: &MapDef, fire_radius: f32) -> World {
     let mut m = Mesh::default();
     m.flat(0.0, 0.0, 128.0, 128.0, 0.0, 0x8fbf6a);
     for p in &map.paint {
@@ -729,15 +781,27 @@ pub fn world(map: &MapDef) -> World {
                     t += step * 2.0;
                 }
             }
-            Paint::Ring { c, x, y, r, w } => ring(&mut m, x as f32, y as f32, r as f32 - w as f32, r as f32, c),
-            Paint::Disc { c, x, y, r } => ring(&mut m, x as f32, y as f32, 0.0, r as f32, c),
+            Paint::Ring { c, x, y, r, w } => ring(&mut m, [x as f32, 0.0, y as f32], r as f32 - w as f32, r as f32, c),
+            Paint::Disc { c, x, y, r } => ring(&mut m, [x as f32, 0.0, y as f32], 0.0, r as f32, c),
         }
     }
     for f in &map.fires {
-        ring(&mut m, f.x as f32, f.y as f32, 0.0, 2.6, 0x6b5a4c);
-        ring(&mut m, f.x as f32, f.y as f32, 2.35, 2.6, 0xf08a2b);
+        ring(&mut m, [f.x as f32, 0.0, f.y as f32], 0.0, fire_radius, 0x5c4250);
     }
     let ground = m.len();
+    // Lift the edge a little so the snow bank and ownership tint don't obscure the scoring target.
+    for f in &map.fires {
+        let (x, z) = (f.x as f32, f.y as f32);
+        m.glow(230);
+        ring(&mut m, [x, 0.21, z], fire_radius - 0.19, fire_radius, 0xff7425);
+        for k in 0..12 {
+            let a = k as f32 / 12.0 * std::f32::consts::TAU;
+            let p = |r: f32, side: f32| [x + r * a.cos() - side * a.sin(), 0.21, z + r * a.sin() + side * a.cos()];
+            let r = fire_radius - 0.3;
+            m.tri([p(r, -0.27), p(r, 0.27), p(r - 0.4, 0.0)], [x, -1.0, z], 0xffcc43);
+        }
+        m.glow(0);
+    }
     // Beyond the edge: a ploughed bank, then open snow.
     let (lo, hi, far) = (0.0f32, 128.0f32, 70.0f32);
     let mut rng = Rng::new(9);
@@ -759,6 +823,13 @@ pub fn world(map: &MapDef) -> World {
             p(64.0, 9.0, -9.0),
             BEYOND,
         );
+        // Striped snow stakes give the edge a visible rhythm as the camera follows the driver.
+        for k in 0..16 {
+            let t = 4.0 + k as f32 * 8.0;
+            m.cyl(1, p(t, 0.95, 0.44), 1.55, 0.11, 0.11, 6, 0xff5220);
+            m.cyl(1, p(t, 0.95, 1.52), 0.24, 0.12, 0.12, 6, WHITE);
+            m.cyl(1, p(t, 0.95, 1.99), 0.08, 0.12, 0.09, 6, DARK);
+        }
     };
     side(&mut m, &|t, out, y| [t, y, lo - out]);
     side(&mut m, &|t, out, y| [t, y, hi + out]);
@@ -767,14 +838,14 @@ pub fn world(map: &MapDef) -> World {
     for s in map.solids.iter().filter(|s| matches!(&*s.k, "house" | "shop" | "church")) {
         building(&mut m, s);
     }
-    World { mesh: m, ground }
+    World { mesh: m, ground, fire_radius }
 }
 
-fn ring(m: &mut Mesh, x: f32, z: f32, r0: f32, r1: f32, c: u32) {
+fn ring(m: &mut Mesh, [x, y, z]: V3, r0: f32, r1: f32, c: u32) {
     let n = 32;
     let p = |k: usize, r: f32| {
         let t = k as f32 / n as f32 * std::f32::consts::TAU;
-        [x + t.cos() * r, 0.0, z + t.sin() * r]
+        [x + t.cos() * r, y, z + t.sin() * r]
     };
     for k in 0..n {
         m.quad([p(k, r0), p(k + 1, r0), p(k + 1, r1), p(k, r1)], [x, -1.0, z], c);

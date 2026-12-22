@@ -1,3 +1,4 @@
+import { Coach } from "./coach";
 import { Buf, Info, type Core, type Hud } from "./core";
 import { EMOTES, EMOTE_WORDS, el, icon, put, svg } from "./dom";
 
@@ -26,6 +27,7 @@ function wedges(): SVGSVGElement {
 export class GameHud {
   readonly root = el("div", "game");
   readonly pad = el("div", "pad");
+  readonly cycle = el("button", "chute-switch");
   readonly stick = el("div", "stick", el("i"));
   readonly dial = el("div", "dial", wedges());
   readonly sound = el("button", "tool");
@@ -35,11 +37,19 @@ export class GameHud {
   private readonly faces = el("button", "tool faces", icon("happy"));
   private readonly emotes = el("div", "emotes");
   private readonly board = el("ol", "board");
+  private readonly chainTime = el("span");
+  private readonly chainName = el("b");
+  private readonly chain = el("div", "chain", icon("invite"), this.chainName, this.chainTime);
   private readonly mini = el("canvas", "mini");
   private readonly snowBar = el("i");
   private readonly snowText = el("span");
   private readonly time = el("span", "time");
   private readonly timeText = el("b");
+  private readonly coach = new Coach();
+  private readonly points = el("b", "points");
+  private readonly score = el("div", "score", this.points);
+  private previousScore = 0;
+  private previousRound = -1;
   private readonly tier = el("div", "tier");
   private readonly tierName = el("b");
   private readonly tierPips = el("span", "pips");
@@ -62,6 +72,7 @@ export class GameHud {
 
   constructor(core: Core, emote: (e: number) => void) {
     this.core = core;
+    this.cycle.hidden = true;
     this.mini.width = this.mini.height = 256;
     EMOTES.forEach((name, e) => {
       const b = el("button", "tool", icon(name));
@@ -80,13 +91,14 @@ export class GameHud {
     this.invite.ariaLabel = this.invite.title = "Copy invite link";
     this.leave.ariaLabel = this.leave.title = "Leave";
     this.time.append(icon("sun"), this.timeText);
-    this.tier.append(el("div", "row", this.tierName, this.tierPips), el("div", "bar", this.xp));
+    this.tier.append(el("div", "row", this.tierName, this.tierPips, this.score), el("div", "bar", this.xp));
     this.toasts.setAttribute("role", "status");
     this.marks.append(this.heading, this.fire);
     const corner = el(
       "div",
       "corner",
       this.mini,
+      this.chain,
       el("div", "left", el("div", "bar", this.snowBar), el("div", "row", this.snowText, this.time)),
     );
     this.root.append(
@@ -96,7 +108,9 @@ export class GameHud {
       this.dial,
       el("div", "topleft", this.board, el("div", "tools", this.sound, this.invite, this.leave, this.faces), this.emotes),
       corner,
-      el("div", "mid", this.jam, this.tier),
+      this.coach.root,
+      el("div", "mid", this.coach.route, this.jam, this.tier),
+      this.cycle,
       this.toasts,
       this.results,
       this.notice,
@@ -123,13 +137,31 @@ export class GameHud {
   }
 
   reset(): void {
+    this.cycle.hidden = true;
     this.lastToast = 0;
+    this.previousRound = -1;
+    this.coach.reset();
+    this.emotes.classList.remove("open");
     this.resultsRound = -1;
     this.toasts.replaceChildren();
+    for (const t of this.zoneTags.values()) t.remove();
+    this.zoneTags.clear();
     this.results.classList.remove("on");
     for (const t of this.tags.values()) t.root.remove();
     this.tags.clear();
     this.say("");
+  }
+
+  private showStrategy(h: Hud): void {
+    const { strategy, nextStrategy } = h.career;
+    this.cycle.hidden = !h.me || h.over || !nextStrategy;
+    if (this.cycle.hidden || this.cycle.dataset.mode === strategy) return;
+    const symbols = { balanced: "aim", offense: "flag", defense: "shield", manual: "steer" } as const;
+    const name = h.career.strategies.find(s => s.id === strategy)?.name;
+    const next = h.career.strategies.find(s => s.id === nextStrategy)?.name;
+    this.cycle.dataset.mode = strategy;
+    this.cycle.ariaLabel = this.cycle.title = `${name} · Switch to ${next}`;
+    this.cycle.replaceChildren(el("span", "", icon(symbols[strategy]), icon("cycle")), strategy);
   }
 
   /** Ten times a second: everything but what's pinned to the world. */
@@ -137,16 +169,34 @@ export class GameHud {
     this.drawBoard(h);
     const done = h.zones.filter((z) => z.state === 2).length;
     this.snowBar.style.transform = `scaleX(${h.zones.length ? done / h.zones.length : 0})`;
-    put(this.snowText, `${done}/${h.zones.length} zones`);
-    put(this.timeText, h.over ? "" : clock(h.left));
+    put(this.snowText, `${done}/${h.zones.length}${innerWidth <= 620 || innerHeight <= 520 ? "" : " zones"}`);
+    this.chain.hidden = !h.chain;
+    if (h.chain) {
+      put(this.chainName, h.chain.count === 1 ? "Chain" : `×${h.chain.count}`);
+      put(this.chainTime, `${h.chain.left}s`);
+      this.chain.classList.toggle("linked", h.chain.count > 1);
+    }
+    put(this.timeText, h.sunny && h.goldRush ? "2×" : clock(h.left));
     this.time.classList.toggle("soon", h.sunny);
-    this.time.hidden = h.over || h.sunny;
+    this.time.hidden = h.over || (h.sunny && !h.goldRush);
 
+    this.showStrategy(h);
+    this.coach.update(h, this.root.classList.contains("touch"), this.root.classList.contains("one-thumb"));
     const me = h.me;
     this.root.classList.toggle("stalled", me?.status === 1 || me?.status === 2);
     if (me) {
       this.root.style.setProperty("--me", h.colors[me.slot] ?? "#fff");
       put(this.tierName, me.tierName);
+      put(this.points, fmt.format(me.score));
+      const gain = me.score - this.previousScore;
+      if (this.previousRound === h.round && gain >= 8 && !h.over) {
+        const burst = el("span", "gain", `+${fmt.format(gain)}`);
+        this.score.querySelector(".gain")?.remove();
+        this.score.append(burst);
+        setTimeout(() => burst.remove(), 900);
+      }
+      this.previousScore = me.score;
+      this.previousRound = h.round;
       [...this.tierPips.children].forEach((p, i) => p.classList.toggle("on", i <= me.tier));
       this.xp.style.transform = `scaleX(${me.xp})`;
       this.jam.classList.toggle("on", me.jam > 0.02);
@@ -165,14 +215,19 @@ export class GameHud {
       tag.root.classList.toggle("bot", h.board.find((b) => b.slot === slot)?.bot === true);
       tag.root.classList.toggle("you", slot === me?.slot);
     }
-    for (const [n, tag] of this.zoneTags) put(tag.lastElementChild ?? tag, h.zones[n]?.name ?? "");
+    for (const [n, tag] of this.zoneTags) {
+      const z = h.zones[n];
+      tag.classList.toggle("gold", !!z?.gold);
+      put(tag.lastElementChild ?? tag, z ? (z.gold ? "1.5× " : "") + z.name : "");
+    }
   }
 
   private drawBoard(h: Hud): void {
     const top = h.board.map((r, i) => ({ ...r, rank: i + 1 }));
     const mine = top.find((r) => r.you);
-    const rows = top.slice(0, 5);
-    if (mine && mine.rank > 5) rows[4] = mine;
+    const count = innerWidth <= 620 || innerHeight <= 520 ? 3 : 5;
+    const rows = top.slice(0, count);
+    if (mine && mine.rank > count) rows[count - 1] = mine;
     while (this.board.children.length < rows.length) {
       this.board.append(el("li", "", el("span", "rank"), el("i"), el("span", "name"), el("span", "bot", "bot"), el("b")));
     }
@@ -191,10 +246,15 @@ export class GameHud {
   }
 
   private drawResults(h: Hud): void {
-    const on = h.over && h.results.length > 0;
+    const on = h.over;
     this.results.classList.toggle("on", on);
     if (!on) return;
-    if (this.resultsRound !== h.round) {
+    if (!h.results.length) {
+      if (!this.results.querySelector(".waiting")) {
+        this.results.replaceChildren(el("h2", "waiting", "Round complete"), el("p"));
+      }
+      this.resultsRound = -1;
+    } else if (this.resultsRound !== h.round) {
       this.resultsRound = h.round;
       const place = h.results.findIndex((r) => r.you) + 1;
       const title = place === 1 ? "You won" : `${h.results[0]?.name ?? ""} won`;
@@ -206,7 +266,24 @@ export class GameHud {
         li.append(el("b", "", fmt.format(r.score)));
         list.append(li);
       });
-      this.results.replaceChildren(el("h2", "", title), list, el("p"));
+      const reward = el("div", "reward");
+      const { career, reward: r } = h;
+      if (r) {
+        const highlights = [
+          r.controls ? `New in Garage · ${r.controls}` : "",
+          r.chainXp ? `Chain +${r.chainXp} XP` : "",
+          r.unlocked ? `${r.unlocked} unlocked` : r.levelUp && !r.controls ? "Level up!" : "",
+          r.record ? "New best" : "",
+          r.missions ? `${r.missions} mission${r.missions === 1 ? "" : "s"} complete` : "",
+        ].filter(Boolean);
+        const bar = el("i");
+        bar.style.transform = `scaleX(${career.progress / career.target})`;
+        reward.append(el("div", "row", el("b", "", `Level ${career.level}`), el("b", "", `+${r.xp} XP`)),
+          el("div", "bar", bar), el("strong", "", highlights.join(" · ")));
+      }
+      const exit = el("button", "", "Lobby");
+      exit.onclick = () => this.leave.click();
+      this.results.replaceChildren(el("h2", "", title), reward, list, el("div", "row", el("p"), exit));
     }
     const p = this.results.querySelector("p");
     if (p) put(p, `Next round in ${h.left}`);
@@ -249,7 +326,9 @@ export class GameHud {
           this.zoneTags.set(id, tag);
         }
         tag.style.transform = at;
-        tag.style.setProperty("--p", `${Math.round(a * 100)}%`);
+        const percent = `${Math.floor(a * 100)}%`;
+        tag.style.setProperty("--p", percent);
+        if (tag.firstElementChild) put(tag.firstElementChild, percent);
       }
     }
     this.fire.hidden = !fire;

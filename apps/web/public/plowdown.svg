@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 480 260" role="img" aria-label="Plowdown">
+  <defs>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="white"/><stop offset=".53" stop-color="#f2fdff"/>
+      <stop offset=".54" stop-color="#c5eeff"/><stop offset="1" stop-color="#73ccff"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff484"/><stop offset=".5" stop-color="#ffda26"/>
+      <stop offset=".51" stop-color="#ffbf0c"/><stop offset="1" stop-color="#ff8e0f"/>
+    </linearGradient>
+    <path id="o" fill-rule="evenodd" d="M0 14 14 0H75L89 14V76L75 90H14L0 76ZM30 26V64H59V26Z"/>
+    <path id="w" d="M0 0H31L36 51 49 0H76L88 51 94 0H124L106 90H73L62 52 51 90H18Z"/>
+    <g id="plow">
+      <path fill-rule="evenodd" d="M0 0H76L90 14V51L76 65H31V90H0ZM31 23V42H60V23Z"/>
+      <path d="M96 0H127V64H174V90H96Z"/>
+      <use xlink:href="#o" x="180"/><use xlink:href="#w" x="272"/>
+    </g>
+    <g id="down" transform="translate(0 101)">
+      <path fill-rule="evenodd" d="M0 0H71L88 17V73L71 90H0ZM30 25V65H54L58 61V29L54 25Z"/>
+      <use xlink:href="#o" x="95"/><use xlink:href="#w" x="187" transform="translate(16) scale(.915 1)"/>
+      <path d="M308 0H337L367 44V0H396V90H367L337 46V90H308Z"/>
+    </g>
+    <g id="letters"><use xlink:href="#plow"/><use xlink:href="#down"/></g>
+    <path id="glint" d="M0-18Q2-2 15 0Q2 2 0 18Q-2 2-15 0Q-2-2 0-18Z"/>
+  </defs>
+  <g transform="translate(58 34) rotate(-3) skewX(-13)" stroke-linejoin="round">
+    <g stroke="#072350" fill="#072350">
+      <use xlink:href="#letters" stroke-width="23" y="12"/>
+      <use xlink:href="#letters" stroke-width="23"/>
+    </g>
+    <use xlink:href="#plow" y="6" fill="#1889de"/>
+    <use xlink:href="#down" y="6" fill="#da4e0e"/>
+    <use xlink:href="#plow" stroke="white" stroke-width="2.5" fill="url(#ice)"/>
+    <use xlink:href="#down" stroke="#fff49a" stroke-width="2.5" fill="url(#sun)"/>
+  </g>
+  <g fill="white"><use xlink:href="#glint" x="147" y="24"/><use xlink:href="#glint" transform="translate(410 160) scale(.8)"/>
+    <path d="M3 92 34 90 33 96ZM12 104 31 101 30 106ZM432 118 474 118 430 125ZM433 131 459 130 432 136Z"/>
+  </g>
+</svg>

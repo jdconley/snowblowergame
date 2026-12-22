@@ -8,8 +8,14 @@ final class Game {
 
     private(set) var phase = Phase.title
     private(set) var hud: Hud?
+    private(set) var career: Hud.Career?
+    private(set) var finishedSession = false
+    private(set) var steered = false
+    private(set) var aimed = false
     private(set) var map: CGImage?
+    private(set) var oneThumb = true
     private(set) var chute = 4
+    private var automatic = false
     private(set) var news: [Hud.News] = []
     /// Why we're back at the title.
     private(set) var note = ""
@@ -28,13 +34,14 @@ final class Game {
     @ObservationIgnored private let net = Net()
     @ObservationIgnored private let audio = Audio()
     @ObservationIgnored private let haptics = Haptics()
-    @ObservationIgnored private var last = CACurrentMediaTime()
+    private let demo = UserDefaults.standard.string(forKey: "demo") != nil
+    var fps = 0
     @ObservationIgnored private var hudVersion: UInt32 = 0
     @ObservationIgnored private var mapVersion: UInt32 = 0
     @ObservationIgnored private var lastNews = 0
     @ObservationIgnored private var emoteAt = 0.0
     @ObservationIgnored var active = true {
-        didSet { audio.running = active }
+        didSet { audio.running = active && playing }
     }
 
     var playing: Bool { phase == .playing }
@@ -48,6 +55,8 @@ final class Game {
         name = UserDefaults.standard.object(forKey: "name") as? Int ?? .random(in: 0 ..< 1024)
         // The name picked at first launch is kept.
         UserDefaults.standard.set(name, forKey: "name")
+        if let save = UserDefaults.standard.string(forKey: "career") { core.restore(save) }
+        refreshLobby()
         audio.on = sound
         net.onText = { [weak self] t in
             guard let self else { return }
@@ -70,8 +79,25 @@ final class Game {
 
     func reroll() { name = .random(in: 0 ..< 1024) }
 
+    func strategy(_ index: Int) {
+        guard phase == .title else { return }
+        core.strategy(index)
+        refreshLobby()
+    }
+
+    func equip(_ index: Int) {
+        guard phase == .title else { return }
+        core.equip(index)
+        refreshLobby()
+    }
+
+    /// The display link sleeps while the lobby artwork is on screen.
+    private func refreshLobby() {
+        core.frame(0)
+        refresh()
+    }
+
     func play() {
-        audio.running = true
         note = ""
         phase = .connecting
         core.mode(.online)
@@ -79,7 +105,6 @@ final class Game {
     }
 
     func solo() {
-        audio.running = true
         net.leave()
         core.mode(.solo, name: name)
         start()
@@ -91,11 +116,19 @@ final class Game {
     }
 
     private func start() {
+        audio.running = active
         note = ""
+        finishedSession = false
+        steered = false
+        aimed = false
+        hud = nil
+        fps = 0
         news = []
         lastNews = 0
         waiting = false
-        core.chute(chute)
+        oneThumb = career?.strategy != "manual"
+        automatic = oneThumb
+        if automatic { core.autoChute() } else { core.chute(chute) }
         phase = .playing
     }
 
@@ -104,16 +137,32 @@ final class Game {
         note = why
         phase = .title
         audio.engine(speed: 0, blow: 0, tier: 0, jam: 0)
+        audio.running = false
     }
 
     // MARK: Controls
 
-    func steer(_ dx: CGFloat, _ dy: CGFloat) {
-        if playing { core.steer(dx, dy) }
+    @discardableResult func steer(_ dx: CGFloat, _ dy: CGFloat) -> CGFloat {
+        guard playing else { return 0 }
+        if !steered { steered = true }
+        return core.steer(dx, dy)
+    }
+    func cycleStrategy() {
+        guard playing, oneThumb, hud?.over == false, career?.nextStrategy != nil else { return }
+        core.cycleStrategy()
+        resumeChute()
+        haptics.tick()
+    }
+    func resumeChute() {
+        guard oneThumb, !automatic else { return }
+        automatic = true
+        core.autoChute()
     }
     func aim(_ to: Int) {
-        guard playing, to != chute, (0 ... 4).contains(to) else { return }
+        guard playing, automatic || to != chute, (0 ... 4).contains(to) else { return }
+        automatic = false
         chute = to
+        aimed = true
         core.chute(to)
         haptics.tick()
     }
@@ -126,11 +175,8 @@ final class Game {
 
     // MARK: Every frame
 
-    func frame(_ size: CGSize) {
-        let now = CACurrentMediaTime()
-        let dt = max(0, now - last)
-        last = now
-        if UserDefaults.standard.string(forKey: "demo") != nil, playing { selfDrive(now) }
+    func frame(_ size: CGSize, dt: Double) {
+        if demo, playing { selfDrive(CACurrentMediaTime()) }
         core.viewport(size)
         core.frame(dt)
         while let p = core.packet() { net.send(p) }
@@ -142,9 +188,10 @@ final class Game {
         let info = core.info
         if info.hud != hudVersion {
             hudVersion = info.hud
-            refresh(now)
+            refresh()
         }
         if playing {
+            if automatic, chute != Int(info.chute) { chute = Int(info.chute) }
             if info.mini != mapVersion {
                 mapVersion = info.mini
                 map = Self.image(core.bytes(.mini))
@@ -154,8 +201,21 @@ final class Game {
         }
     }
 
-    private func refresh(_ now: Double) {
-        guard let h = try? JSONDecoder().decode(Hud.self, from: Data(core.bytes(.hud))) else { return }
+    private func refresh() {
+        let h: Hud
+        do {
+            h = try JSONDecoder().decode(Hud.self, from: Data(core.bytes(.hud)))
+        } catch {
+            assertionFailure("Invalid HUD: \(error)")
+            return
+        }
+        if h.career.save != career?.save {
+            if playing, let career, h.career.rounds > career.rounds, steered { finishedSession = true }
+            career = h.career
+            if UserDefaults.standard.string(forKey: "career") != h.career.save {
+                UserDefaults.standard.set(h.career.save, forKey: "career")
+            }
+        }
         hud = h
         if h.mode == "online" {
             // Where to come back to if the line drops.

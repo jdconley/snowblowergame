@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "core": "cargo build --release --target wasm32-unknown-unknown -p snowblower-client && cp ../../target/wasm32-unknown-unknown/release/snowblower_client.wasm src/generated/client.wasm",
+    "core": "mkdir -p src/generated && cargo build --release --target wasm32-unknown-unknown -p snowblower-client && cp ../../target/wasm32-unknown-unknown/release/snowblower_client.wasm src/generated/client.wasm",
     "dev": "pnpm core && vite",
     "build": "pnpm core && vite build",
     "typecheck": "tsc --noEmit"

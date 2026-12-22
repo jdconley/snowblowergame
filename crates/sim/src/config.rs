@@ -45,11 +45,11 @@ pub struct Tier {
 
 #[rustfmt::skip]
 pub const TIERS: [Tier; 5] = [
-    Tier { width: 1.5,  range: 4.0,  speed: 6.0,  turn: 5.2, drag: 0.60, radius: 0.6,  front: 1.1, splash: 0.9, xp: 0.0 },
-    Tier { width: 2.0,  range: 6.5,  speed: 7.0,  turn: 4.4, drag: 0.50, radius: 0.75, front: 1.4, splash: 1.1, xp: 40.0 },
-    Tier { width: 2.75, range: 8.5,  speed: 7.6,  turn: 3.9, drag: 0.44, radius: 0.9,  front: 1.6, splash: 1.3, xp: 300.0 },
-    Tier { width: 3.5,  range: 11.0, speed: 9.0,  turn: 3.4, drag: 0.36, radius: 1.15, front: 2.0, splash: 1.5, xp: 1100.0 },
-    Tier { width: 4.5,  range: 14.0, speed: 10.0, turn: 3.0, drag: 0.28, radius: 1.45, front: 2.5, splash: 1.8, xp: 2800.0 },
+    Tier { width: 1.5,  range: 4.0,  speed: 6.5,  turn: 5.5, drag: 0.60, radius: 0.6,  front: 1.1, splash: 0.9, xp: 0.0 },
+    Tier { width: 2.0,  range: 6.5,  speed: 7.5,  turn: 5.0, drag: 0.50, radius: 0.75, front: 1.4, splash: 1.1, xp: 16.0 },
+    Tier { width: 2.75, range: 8.5,  speed: 8.5,  turn: 4.4, drag: 0.44, radius: 0.9,  front: 1.6, splash: 1.3, xp: 130.0 },
+    Tier { width: 3.5,  range: 11.0, speed: 9.8,  turn: 4.0, drag: 0.36, radius: 1.15, front: 2.0, splash: 1.5, xp: 540.0 },
+    Tier { width: 4.5,  range: 14.0, speed: 11.0, turn: 3.6, drag: 0.28, radius: 1.45, front: 2.5, splash: 1.8, xp: 1475.0 },
 ];
 
 pub const TIER_NAMES: [&str; 5] = ["Shovel", "Walk-behind", "Two-stage", "Rider", "Big rider"];
@@ -59,7 +59,7 @@ pub const BRAKE: f64 = 30.0;
 /// Your own thrown snow slows you by this share of what anyone else's does (GDD 13.4).
 pub const OWN_SNOW: f64 = 0.45;
 /// Heated lanes are quick.
-pub const HEATED_BOOST: f64 = 1.15;
+pub const HEATED_BOOST: f64 = 1.32;
 
 /// GDD 11.1: five fixed chute angles across the front 180 degrees, left to right.
 pub const CHUTE_ANGLES: [f64; 5] = [-FRAC_PI_2, -FRAC_PI_4, 0.0, FRAC_PI_4, FRAC_PI_2];
@@ -69,6 +69,9 @@ pub const FLIGHT_PER_M: f64 = 0.032;
 
 /// GDD 13.3: thrown snow is fresh for a second.
 pub const FRESH_TICKS: u32 = TICK_HZ;
+/// Once per second per cell. Three passes of grace, then four passes to melt a new pile.
+pub const COVER_PASSES: u8 = 7;
+pub const THAW_PASSES: u8 = 4;
 
 /// GDD 14.3: a zone completes at this share cleared.
 pub const ZONE_COMPLETE: f64 = 0.95;
@@ -77,18 +80,30 @@ pub const ZONE_VALUE: f64 = 1.0;
 /// GDD 14.5: share of the zone's value to whoever clears the last patch.
 pub const ZONE_FINISHER: f64 = 0.2;
 
-pub const FIRE_RADIUS: f64 = 2.6;
+/// The gold zone rotates only when claimed. Ranking zones once per round
+/// means clients can identify it even after joining late or reconnecting.
+pub fn gold_zone(round: u32, done: &[bool]) -> Option<usize> {
+    // Use the high bits of a multiplicative hash so cycling three maps
+    // doesn't restrict each map's opener to every third zone.
+    let offset = (round.wrapping_mul(0x9e37_79b9) >> 16) as usize + 1;
+    (0..done.len()).map(|i| (offset + i) % done.len()).find(|&i| !done[i])
+}
+
+pub const GOLD_MULTIPLIER: f64 = 1.5;
+pub const SUNNY_FIRE_MULTIPLIER: f64 = 2.0;
+
+pub const FIRE_RADIUS: f64 = 3.0;
 /// The fire pit itself, which machines drive around.
 pub const FIRE_PIT: f64 = 1.3;
 /// Units of snow melted each second.
 pub const FIRE_MELT: f64 = 260.0;
 /// Units a fire holds before snow banks up around it (GDD 16.4).
 pub const FIRE_HOLD: f64 = 900.0;
-pub const FIRE_SCORE: f64 = 1.0 / 14.0;
+pub const FIRE_SCORE: f64 = 1.0 / 7.0;
 
 pub const JAM_FULL: f64 = 100.0;
 /// Pressure per unit of fresh snow landing on a machine.
-pub const JAM_PER_UNIT: f64 = 0.085;
+pub const JAM_PER_UNIT: f64 = 0.1;
 /// Pressure per unit of depth, driving through an enemy's fresh snow.
 pub const JAM_PER_FRESH: f64 = 0.06;
 /// Ticks without pressure before the jam starts to clear, and how much clears per tick.
@@ -106,14 +121,14 @@ pub const GHOST_TICKS: u32 = 100;
 
 /// XP per cell cleared. Snow you threw yourself pays nothing, so circling earns nothing.
 pub const XP_NEUTRAL: f64 = 0.1;
-pub const XP_ZONE: f64 = 0.22;
-pub const XP_FIRE: f64 = 0.02;
+pub const XP_ZONE: f64 = 0.32;
+pub const XP_FIRE: f64 = 0.05;
 pub const XP_DISCOVER: f64 = 12.0;
 pub const XP_JAM: f64 = 0.35;
 pub const XP_STALL: f64 = 25.0;
 pub const XP_WIPEOUT: f64 = 80.0;
 /// Share of zone score also paid as XP.
-pub const XP_COMPLETE: f64 = 0.22;
+pub const XP_COMPLETE: f64 = 0.1;
 
 /// Points per cell cleared anywhere (not your own throw), so the number moves between zones.
 pub const CELL_SCORE: f64 = 0.05;
@@ -122,9 +137,9 @@ pub const CELL_SCORE: f64 = 0.05;
 pub const END_SHARE: f64 = 0.10;
 /// The sun comes out when the last zone is finished, or this many seconds in, so the last scraps never
 /// drag on (GDD 27.1, 27.9).
-pub const SUN_AT: u32 = 270;
+pub const SUN_AT: u32 = 138;
 /// Seconds the sun takes to melt whatever is left.
-pub const SUN_FOR: u32 = 40;
+pub const SUN_FOR: u32 = 30;
 /// GDD 6: countdown before the next round, seconds.
 pub const COUNTDOWN: u32 = 5;
 
@@ -145,6 +160,9 @@ pub const COLORS: [u32; SLOTS] = [
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Rules {
+    /// Earlier servers lack both the gold zone and the sunny bonfire bonus.
+    #[serde(default)]
+    pub gold_rush: bool,
     pub tiers: [Tier; 5],
     pub accel: f64,
     pub brake: f64,
@@ -160,6 +178,7 @@ pub struct Rules {
 }
 
 pub const RULES: Rules = Rules {
+    gold_rush: true,
     tiers: TIERS,
     accel: ACCEL,
     brake: BRAKE,
