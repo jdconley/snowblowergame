@@ -4,6 +4,10 @@
 #
 #   scripts/testflight.sh --dry-run   print every command, run nothing
 #   scripts/testflight.sh             bootstrap, archive, export + upload
+#   scripts/testflight.sh --archive   only bootstrap and archive, unsigned: needs no key and no account
+#   scripts/testflight.sh --upload    only sign, export and upload the archive that --archive made
+#
+# CI runs the two halves on separate machines, so the key is never where the app's code is compiled.
 #
 # The build number (CURRENT_PROJECT_VERSION) is the local time as YYYYMMDDHHMM (or $BUILD_NUMBER
 # when set), passed to xcodebuild as a build setting, so project.yml is never edited.
@@ -17,11 +21,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DRY_RUN=0
+STAGE=all
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-    *) echo "usage: scripts/testflight.sh [--dry-run]" >&2; exit 64 ;;
+    --archive|--upload) STAGE="${arg#--}" ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    *) echo "usage: scripts/testflight.sh [--dry-run] [--archive | --upload]" >&2; exit 64 ;;
   esac
 done
 
@@ -44,20 +50,30 @@ run() {
 }
 
 [ "$DRY_RUN" -eq 1 ] && echo "dry run: nothing below is executed"
-echo "build number: $BUILD_NUMBER"
 
-run scripts/bootstrap.sh
-run rm -rf "$ARCHIVE" "$EXPORT"
-run xcodebuild archive \
-  -project Snowblower.xcodeproj -scheme Snowblower -configuration Release \
-  -destination 'generic/platform=iOS' \
-  -archivePath "$ARCHIVE" \
-  "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" \
-  -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
+if [ "$STAGE" != upload ]; then
+  echo "build number: $BUILD_NUMBER"
+  # The export signs the app for the App Store whether or not the archive was signed.
+  signing=(-allowProvisioningUpdates ${auth[@]+"${auth[@]}"})
+  [ "$STAGE" = archive ] && signing=(CODE_SIGNING_ALLOWED=NO)
+  run scripts/bootstrap.sh
+  run rm -rf "$ARCHIVE" "$EXPORT"
+  run xcodebuild archive \
+    -project Snowblower.xcodeproj -scheme Snowblower -configuration Release \
+    -destination 'generic/platform=iOS' \
+    -archivePath "$ARCHIVE" \
+    "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" \
+    "${signing[@]}"
+fi
+if [ "$STAGE" = archive ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then echo "dry run complete"; else echo "archived build $BUILD_NUMBER, unsigned"; fi
+  exit 0
+fi
+
 run xcodebuild -exportArchive \
   -archivePath "$ARCHIVE" \
   -exportOptionsPlist ExportOptions.plist \
   -exportPath "$EXPORT" \
   -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
 
-if [ "$DRY_RUN" -eq 1 ]; then echo "dry run complete"; else echo "uploaded build $BUILD_NUMBER to App Store Connect"; fi
+if [ "$DRY_RUN" -eq 1 ]; then echo "dry run complete"; else echo "uploaded to App Store Connect"; fi

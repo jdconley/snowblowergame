@@ -1,0 +1,7 @@
+{
+  "name": "deploy-tools",
+  "private": true,
+  "type": "module",
+  "description": "What runs beside the Cloudflare token. Locked apart from the game's own packages. Keep wrangler at pnpm-workspace.yaml's version.",
+  "dependencies": { "wrangler": "4.173.1" }
+}

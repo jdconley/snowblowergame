@@ -33,6 +33,10 @@ on:
         type: boolean
         default: false
 
+# The App Store Connect key can sign for the whole team, so it never shares a machine with code that a
+# contribution can change: `archive` compiles the app with no secrets, and `testflight` signs and uploads
+# what it made. Besides Apple's tools, only this file, ExportOptions.plist and scripts/{testflight.sh,certs.swift,distribute.swift}
+# run beside the key.
 permissions:
   contents: read
 
@@ -56,6 +60,8 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - name: Rust
         run: rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-ios && rustup default "$RUST"
       - run: scripts/bootstrap.sh
@@ -66,39 +72,69 @@ jobs:
       - name: Check the release scripts
         run: |
           scripts/testflight.sh --dry-run
+          scripts/testflight.sh --dry-run --archive
+          scripts/testflight.sh --dry-run --upload
           scripts/distribute.swift --dry-run
+
+  archive:
+    name: Archive (unsigned)
+    if: >
+      github.repository == 'jdconley/snowblowergame' && github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' && inputs.build == ''
+    runs-on: xcode-27
+    timeout-minutes: 30
+    # One at a time, so builds reach TestFlight in the order they were made.
+    concurrency:
+      group: ios-archive
+      cancel-in-progress: false
+    outputs:
+      build: ${{ steps.archive.outputs.build }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-ios && rustup default "$RUST"
+      - name: Archive
+        id: archive
+        run: |
+          BUILD_NUMBER="$(date +%Y%m%d%H%M)"
+          export BUILD_NUMBER
+          echo "build=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          scripts/testflight.sh --archive
+          # A tarball, because artifacts drop the executable bit.
+          tar -C build -cf "$RUNNER_TEMP/archive.tar" Snowblower.xcarchive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive
+          path: ${{ runner.temp }}/archive.tar
+          if-no-files-found: error
+          retention-days: 7
 
   testflight:
     name: TestFlight
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: archive
+    # Sending an already-uploaded build skips the archive.
+    if: >
+      !cancelled() && github.repository == 'jdconley/snowblowergame' && github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      (needs.archive.result == 'success' || (needs.archive.result == 'skipped' && inputs.build != ''))
     runs-on: xcode-27
-    # The archive and upload take about 10 minutes; distributing waits up to 30 more for App Store
-    # Connect to process the build.
-    timeout-minutes: 70
+    environment: testflight # main only
+    # The upload takes a few minutes; distributing waits up to 30 more for App Store Connect to
+    # process the build.
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: read # main's earlier runs, for where this build's changes start
     concurrency:
       group: testflight
       cancel-in-progress: false
-    env:
-      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0 # What to Test lists the commits since the last build
-      - name: App Store Connect key
-        env:
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        run: |
-          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ]; then
-            echo "::error title=TestFlight::ASC_KEY_ID, ASC_ISSUER_ID or ASC_KEY_P8 is unset. See README.md."
-            exit 1
-          fi
-          path="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          (umask 077; printenv ASC_KEY_P8 > "$path")
-          echo "ASC_KEY_PATH=$path" >> "$GITHUB_ENV"
+          persist-credentials: false
       # Where this build's changes start: main's last push that shipped. A run still waiting is
       # dropped when a newer push lands, so its commits ride in this build.
       - name: Commits since main's last good build
@@ -117,22 +153,56 @@ jobs:
             fi
           done
           echo "from=${from:-$BEFORE}" >> "$GITHUB_OUTPUT"
+      - if: inputs.build == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive
+          path: ${{ runner.temp }}/archive
+      # Unpacked and checked before the key is on this machine: a link in the archive could otherwise
+      # put the key inside the app, and another bundle ID would ship as another of the team's apps.
+      - name: Unpack the archive
+        if: inputs.build == ''
+        env:
+          BUILD: ${{ needs.archive.outputs.build }}
+        run: |
+          mkdir build
+          tar -C build -xf "$RUNNER_TEMP/archive/archive.tar"
+          odd=$(find build ! -type f ! -type d; find build -type f -links +1)
+          if [ -n "$odd" ]; then echo "::error title=TestFlight::the archive holds links: $odd"; exit 1; fi
+          for plist in Info.plist:ApplicationProperties: Products/Applications/Snowblower.app/Info.plist:; do
+            file="build/Snowblower.xcarchive/${plist%%:*}" key="${plist#*:}"
+            id=$(/usr/libexec/PlistBuddy -c "Print :${key}CFBundleIdentifier" "$file")
+            number=$(/usr/libexec/PlistBuddy -c "Print :${key}CFBundleVersion" "$file")
+            if [ "$id" != com.conleychaos.snowblower ] || [ "$number" != "$BUILD" ]; then
+              echo "::error title=TestFlight::$file is $id build $number, not com.conleychaos.snowblower build $BUILD"
+              exit 1
+            fi
+          done
+      - name: App Store Connect key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ]; then
+            echo "::error title=TestFlight::ASC_KEY_ID, ASC_ISSUER_ID or ASC_KEY_P8 is unset. See README.md."
+            exit 1
+          fi
+          path="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          (umask 077; printenv ASC_KEY_P8 > "$path")
+          {
+            echo "ASC_KEY_ID=$ASC_KEY_ID"
+            echo "ASC_ISSUER_ID=$ASC_ISSUER_ID"
+            echo "ASC_KEY_PATH=$path"
+          } >> "$GITHUB_ENV"
       - name: Free the certificate slots CI used up
         if: inputs.revoke_ci_certs
         run: scripts/certs.swift --revoke-api-created
-      - name: Rust
+      - name: Sign and upload
         if: inputs.build == ''
-        run: rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-ios && rustup default "$RUST"
-      - name: Archive and upload
-        id: upload
-        if: inputs.build == ''
-        run: |
-          BUILD_NUMBER="$(date +%Y%m%d%H%M)"
-          export BUILD_NUMBER
-          echo "build=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
-          scripts/testflight.sh
-      # The archive minted a development certificate on this throwaway runner. Revoke it, pass or
-      # fail, so runs don't pile them up until the team hits Apple's limit.
+        run: scripts/testflight.sh --upload
+      # Signing for the App Store uses Apple's cloud certificate. If it ever mints a development one on
+      # this throwaway runner, revoke it, pass or fail, so runs don't pile them up to Apple's limit.
       - name: Revoke this runner's development certificate
         if: always() && inputs.build == '' && env.ASC_KEY_PATH != ''
         run: |
@@ -146,7 +216,7 @@ jobs:
           scripts/certs.swift --revoke "${serials[@]}"
       - name: Send it to the testers
         env:
-          BUILD: ${{ inputs.build || steps.upload.outputs.build }}
+          BUILD: ${{ inputs.build || needs.archive.outputs.build }}
           GROUP: ${{ inputs.group || 'Family and Friends' }}
           FROM: ${{ steps.since.outputs.from }}
         run: |

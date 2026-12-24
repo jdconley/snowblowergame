@@ -1,0 +1,2 @@
+self-hosted-runner:
+  labels: [xcode-27] # GitHub's image with Xcode 27
