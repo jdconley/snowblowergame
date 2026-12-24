@@ -95,7 +95,7 @@ jobs:
       - name: Archive
         id: archive
         run: |
-          BUILD_NUMBER="$(date +%Y%m%d%H%M)"
+          BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
           export BUILD_NUMBER
           echo "build=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
           scripts/testflight.sh --archive
@@ -172,9 +172,9 @@ jobs:
             echo "::error title=TestFlight::the archive holds another app"
             exit 1
           fi
-          while IFS= read -r file; do
+          while IFS= read -r -d "" file; do
             if codesign -d "$file" 2>/dev/null; then echo "::error title=TestFlight::$file is already signed"; exit 1; fi
-          done < <(find build/Snowblower.xcarchive/Products -type f)
+          done < <(find build/Snowblower.xcarchive/Products -type f -print0)
           for plist in Info.plist:ApplicationProperties: Products/Applications/Snowblower.app/Info.plist:; do
             file="build/Snowblower.xcarchive/${plist%%:*}" key="${plist#*:}"
             id=$(/usr/libexec/PlistBuddy -c "Print :${key}CFBundleIdentifier" "$file")

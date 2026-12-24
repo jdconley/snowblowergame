@@ -9,7 +9,7 @@
 #
 # CI runs the two halves on separate machines, so the key is never where the app's code is compiled.
 #
-# The build number (CURRENT_PROJECT_VERSION) is the local time as YYYYMMDDHHMM (or $BUILD_NUMBER
+# The build number (CURRENT_PROJECT_VERSION) is the UTC time as YYYYMMDDHHMM (or $BUILD_NUMBER
 # when set), passed to xcodebuild as a build setting, so project.yml is never edited.
 #
 # Signing is automatic (team B222J9J7B8). By default Xcode's signed-in account is used. To
@@ -31,7 +31,7 @@ for arg in "$@"; do
   esac
 done
 
-BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
+BUILD_NUMBER="${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}"
 ARCHIVE=build/Snowblower.xcarchive
 EXPORT=build/export
 
