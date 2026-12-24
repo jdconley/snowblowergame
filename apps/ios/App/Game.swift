@@ -72,7 +72,12 @@ final class Game {
         net.onBinary = { [weak self] d in self?.core.binary(d) }
         net.onWaiting = { [weak self] in self?.waiting = self?.playing == true }
         net.onGone = { [weak self] why in
-            self?.toTitle(why == .idle ? "You stepped away." : "Can't reach the server.")
+            let note = switch why {
+            case .idle: "You stepped away."
+            case .crowded: "Too many players on your network. Try again when someone leaves."
+            case .lost: "Can't reach the server."
+            }
+            self?.toTitle(note)
         }
         #if DEBUG
         if tape != nil { audio.renderByHand() }
