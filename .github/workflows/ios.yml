@@ -64,11 +64,8 @@ jobs:
           persist-credentials: false
       - name: Rust
         run: rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-ios && rustup default "$RUST"
-      - run: scripts/bootstrap.sh
-      - name: Build Release (unsigned)
-        run: >
-          xcodebuild build -project Snowblower.xcodeproj -scheme Snowblower -configuration Release
-          -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Build Release (unsigned), as the archive job does
+        run: scripts/testflight.sh --archive
       - name: Check the release scripts
         run: |
           scripts/testflight.sh --dry-run
@@ -158,8 +155,9 @@ jobs:
         with:
           name: archive
           path: ${{ runner.temp }}/archive
-      # Unpacked and checked before the key is on this machine: a link in the archive could otherwise
-      # put the key inside the app, and another bundle ID would ship as another of the team's apps.
+      # Unpacked and checked before the key is on this machine. A link could put the key inside the app,
+      # another bundle ID would ship as another of the team's apps, and the export would keep the
+      # entitlements of anything that came signed.
       - name: Unpack the archive
         if: inputs.build == ''
         env:
@@ -169,6 +167,14 @@ jobs:
           tar -C build -xf "$RUNNER_TEMP/archive/archive.tar"
           odd=$(find build ! -type f ! -type d; find build -type f -links +1)
           if [ -n "$odd" ]; then echo "::error title=TestFlight::the archive holds links: $odd"; exit 1; fi
+          app=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:ApplicationPath" build/Snowblower.xcarchive/Info.plist)
+          if [ "$app" != Applications/Snowblower.app ] || [ "$(ls -A build/Snowblower.xcarchive/Products/Applications)" != Snowblower.app ]; then
+            echo "::error title=TestFlight::the archive holds another app"
+            exit 1
+          fi
+          while IFS= read -r file; do
+            if codesign -d "$file" 2>/dev/null; then echo "::error title=TestFlight::$file is already signed"; exit 1; fi
+          done < <(find build/Snowblower.xcarchive/Products -type f)
           for plist in Info.plist:ApplicationProperties: Products/Applications/Snowblower.app/Info.plist:; do
             file="build/Snowblower.xcarchive/${plist%%:*}" key="${plist#*:}"
             id=$(/usr/libexec/PlistBuddy -c "Print :${key}CFBundleIdentifier" "$file")

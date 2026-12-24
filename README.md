@@ -110,7 +110,7 @@ npm install --prefix .github/deploy --package-lock-only --ignore-scripts
 The app and the server share a wire format (`crates/sim/src/wire.rs`), and installed apps don't update at once. Keep the
 server able to talk to the last build.
 
-To send a build that's already uploaded to a TestFlight group:
+To send a build that's already uploaded to a TestFlight group, for example when a run failed after its upload:
 
 ```bash
 gh workflow run ios.yml --ref main -f build=202612181817 -f group="Family and Friends"
