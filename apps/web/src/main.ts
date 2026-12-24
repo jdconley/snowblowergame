@@ -183,6 +183,7 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
       input.manualReady = h.career.manualReady;
       hud.root.classList.toggle("touch", input.touch);
       hud.root.classList.toggle("one-thumb", input.touch && input.oneThumb);
+      hud.root.classList.toggle("aiming", input.aiming);
       hud.root.classList.toggle("solo", h.mode === "solo");
       persist(h.career);
       hud.update(h);

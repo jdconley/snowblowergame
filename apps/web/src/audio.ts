@@ -136,6 +136,18 @@ export class Sound {
         return this.run([71, 74, 78, 81, 86], 0.11, 0.7, 0.14);
       case 13: // emote
         return this.tone(520, 880, 0, 0.12, 0.12);
+      case 14: // my snowball reaching each size, climbing a pentatonic scale
+      case 15:
+      case 16:
+      case 17:
+      case 18:
+      case 19:
+      case 20:
+        this.thump(500, 0.09, 0.22);
+        return this.run([[67, 69, 72, 74, 76, 79, 81][n - 14] ?? 67], 0, 0.2, 0.15);
+      case 21: // a bite out of it
+        this.thump(1500, 0.1, 0.25);
+        return this.tone(330, 190, 0, 0.16, 0.12);
     }
   }
 }

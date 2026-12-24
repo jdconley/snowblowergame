@@ -168,7 +168,7 @@ struct Guide: View {
             tip("scope", "Chute controls",
                 "At level 2, tap the strategy button during play to switch. Unlock Manual in the Garage at level 3.")
             tip("flag.checkered", "Finish zones for big points",
-                "At 95% clear, everyone scores for their share. Finish the zone for a bonus. Gold zones pay 50% more.")
+                "The snowball behind you shows what your ground is worth. It pours into your score at 95% clear. Finish the zone for a bonus. Gold zones pay 50% more.")
             tip("arrow.triangle.2.circlepath", "Steal a patch",
                 "Cover a rival’s tracks, then plow the fresh snow within about six seconds. If it melts first, the rival keeps the patch.")
             tip("link", "Chain zones",

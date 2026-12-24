@@ -119,6 +119,9 @@ export interface Hud {
     rank: number;
     streak: number;
     chute: number;
+    /** Goes up each time a zone pays me, by `banked` points. */
+    banks: number;
+    banked: number;
   } | null;
   board: { slot: number; name: string; score: number; bot: boolean; you: boolean }[];
   zones: { name: string; progress: number; state: number; top: number; gold: boolean }[];

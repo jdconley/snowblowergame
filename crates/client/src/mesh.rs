@@ -293,7 +293,7 @@ fn prop(name: &'static str, f: impl FnOnce(&mut Mesh)) -> Model {
 
 /// Every model by name, in the order `models` builds them.
 #[rustfmt::skip]
-pub const NAMES: [&str; 25] = ["shovel", "walk-behind", "two-stage", "rider", "big rider", "car", "truck", "bus", "pine", "tree", "lamp", "hoop", "snowman", "fountain", "firepit", "hedge", "bench", "block", "planter", "pump", "mound", "aim", "house far", "crown", "shield"];
+pub const NAMES: [&str; 26] = ["shovel", "walk-behind", "two-stage", "rider", "big rider", "car", "truck", "bus", "pine", "tree", "lamp", "hoop", "snowman", "fountain", "firepit", "hedge", "bench", "block", "planter", "pump", "mound", "aim", "house far", "crown", "shield", "snowball"];
 
 /// The five machines come first, in tier order.
 pub fn models() -> Vec<Model> {
@@ -610,6 +610,23 @@ pub fn models() -> Vec<Model> {
             m.glow(255);
             arc(m, 0.91, 1.0, 0x36dcff);
             arc(m, 0.89, 0.92, WHITE);
+        }),
+        // Rolls as the augers turn. Patches of the player's colour wind round it, so the rolling shows.
+        prop("snowball", |m| {
+            m.part(AUGER);
+            let (n, rows) = (12, 8);
+            let at = |i: usize, j: usize| -> V3 {
+                let (t, p) =
+                    (i as f32 / n as f32 * std::f32::consts::TAU, j as f32 / rows as f32 * std::f32::consts::PI);
+                [p.sin() * t.cos(), 1.0 + p.sin() * t.sin(), p.cos()]
+            };
+            for i in 0..n {
+                for j in 0..rows {
+                    m.tint((i + j) % 4 == 0);
+                    m.quad([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], [0.0, 1.0, 0.0], SNOW);
+                }
+            }
+            m.tint(false).part(BODY);
         }),
     ]
 }

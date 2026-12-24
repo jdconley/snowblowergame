@@ -5,6 +5,7 @@ use crate::hud::{Sound, Toast, ToastKind};
 use crate::mesh::{self, Model};
 use crate::net::{self, Binary, Clock, Snap, Text, Track, Unit};
 use crate::pointer::Pointer;
+use crate::pot;
 use crate::scene::Scene;
 use snowblower_sim::arena::{Arena, Data, Out};
 use snowblower_sim::bots::{self, Brain};
@@ -75,6 +76,12 @@ pub struct Game {
     pub toasts: Vec<Toast>,
     pub sounds: Vec<Sound>,
     pub results: Vec<world::Result>,
+    /// What each slot has earned in zones that haven't paid out yet.
+    pub pots: [f32; SLOTS],
+    /// How big my snowball has got, 0..=7. None until the first count after joining, which makes no noise.
+    pot_step: Option<u8>,
+    pub banks: u32,
+    pub banked: u32,
     /// Emote showing over each slot: which, and seconds left.
     pub emotes: [(u8, f32); SLOTS],
     pub models: Vec<Model>,
@@ -122,6 +129,10 @@ impl Game {
             toasts: Vec::new(),
             sounds: Vec::new(),
             results: Vec::new(),
+            pots: [0.0; SLOTS],
+            pot_step: None,
+            banks: 0,
+            banked: 0,
             emotes: [(0, 0.0); SLOTS],
             models: mesh::models(),
             world_version: 0,
@@ -240,6 +251,8 @@ impl Game {
         self.tracks = vec![Track::default(); SLOTS];
         self.mine_until.fill(0);
         self.own.ready = false;
+        self.pots = [0.0; SLOTS];
+        self.pot_step = None;
         self.pointer.round();
         self.scene.enter(&self.map, &self.raster);
     }
@@ -283,6 +296,8 @@ impl Game {
                         let bonus = if finisher == me { "Finish! " } else { "" };
                         self.toast(ToastKind::Good, slot, format!("{bonus}{name} +{}", s.points));
                         self.sounds.push(Sound::ZoneMine);
+                        (self.banks, self.banked) = (self.banks + 1, s.points);
+                        self.scene.bank(s.points as f32, self.rules.colors[me as usize % SLOTS]);
                     }
                     _ => {
                         let who = self.name(slot);
@@ -290,6 +305,12 @@ impl Game {
                         self.sounds.push(Sound::ZoneOther);
                     }
                 }
+                // Paid, so it's out of the snowball before the next snapshot says so.
+                if let Some(z) = self.snap.zones.get_mut(zone as usize) {
+                    z.state = 2;
+                }
+                self.pot_step = None;
+                self.count_pots();
             }
             Event::Stall { slot, by } => {
                 if slot == me {
@@ -342,6 +363,8 @@ impl Game {
                     self.reward = Some(self.career.finish(&self.run, results[i].score, i + 1));
                 }
                 self.results = results;
+                self.scene.crumble();
+                self.pots = [0.0; SLOTS];
                 self.sounds.push(Sound::Over);
             }
             Event::Round | Event::Roster => {}
@@ -393,7 +416,39 @@ impl Game {
             self.sounds.push(Sound::Hit);
         }
         self.snap = s;
+        self.count_pots();
         self.reconcile();
+    }
+
+    fn count_pots(&mut self) {
+        if self.mode == Mode::Watch || self.you == 0 || self.snap.over {
+            return;
+        }
+        self.pots = pot::tally(&self.cells, &self.raster.zone, &self.snap.zones, self.gold_zone());
+        let points = self.pots[self.you as usize % SLOTS];
+        let Some(was) = self.pot_step else {
+            self.pot_step = Some(pot::step(points));
+            return;
+        };
+        let now = pot::settle(points, was);
+        self.pot_step = Some(now);
+        if now > was {
+            self.sounds.push(Sound::GROW[now as usize - 1]);
+            self.scene.swell();
+        } else if now < was {
+            self.sounds.push(Sound::Chip);
+            self.scene.chip();
+        }
+    }
+
+    /// The place I'd move up to if every unfinished zone paid out as it stands, if that's a climb.
+    pub fn climb(&self) -> Option<usize> {
+        let me = self.unit(self.you)?;
+        let place = |worth: &dyn Fn(&Unit) -> f32| {
+            1 + self.snap.units.iter().filter(|u| u.slot != me.slot && worth(u) > worth(me)).count()
+        };
+        let then = place(&|u| u.score as f32 + self.pots[u.slot as usize % SLOTS]);
+        (then < place(&|u| u.score as f32)).then_some(then)
     }
 
     /// My latest word from the server.

@@ -46,6 +46,10 @@ the same five angles, range and throwing rules.
 1. **Follow the arrow to a zone.** Sweep back and forth inside the outline. Everyone who
    clears part of the zone scores their share when it reaches 95% clear. The gauge fills
    to 100% at that threshold. The player who finishes the zone gets another 20% of its value.
+   Your share so far rolls behind you as a snowball with its worth written on it. It grows as
+   you claim ground and shrinks when a rival takes some back. When the zone is finished it
+   breaks up and the pieces fly to your score. The place under the number is the one you'd
+   hold if the zone paid out now.
 2. **Choose your next route.** The gold zone pays 50% more and moves after capture.
    Completed zones melt incoming snow and give everyone a 32% speed boost. Help finish
    another zone in under 20 seconds for 10 extra career XP. Each link resets the clock.
@@ -60,6 +64,23 @@ The first match shows four tips as you steer and enter a zone. With automatic ai
 the chute tip advances on its own.
 Skip them at any point or replay them from **How to play**. A player joining an ongoing round
 starts with a walk-behind after 20 seconds or a two-stage after 60 seconds, always on zero points.
+
+## What's on screen
+
+The snow is the interface. During play nothing sits in a card or a panel.
+
+- **Always:** your place and score, the strip that fills toward the next machine, the trail map
+  with the clock, one menu button, and the chute sign once it's unlocked.
+- **In the world:** the snowball's worth, an arrow circling your machine toward the next zone,
+  rings over unfinished zones, and a jam bar over a machine only while it's jammed.
+- **Only when it matters:** the zone's name and progress while you're inside it, one callout at a
+  time, and the way to a fire once the sun is out.
+- **Behind the menu button:** full standings, faces, sound, invite and leave.
+
+Lettering is white or yellow with a dark rim, so it reads on snow, paint and road. Progress is a
+strip of snow being plowed. The chute button is a ski trail sign: green circle for Defense, blue
+square for Balanced, black diamond for Offense. Tablets and desktops show the same
+things larger, plus the rival just ahead of you. Anything new has to replace something here.
 
 ## What carries over
 

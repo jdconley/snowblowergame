@@ -160,6 +160,11 @@ export class Input {
     if (!this.oneThumb) this.set(this.manual ?? 4);
   }
 
+  /** The chute is being aimed by hand, so its dial is worth showing. */
+  get aiming(): boolean {
+    return this.manual !== null;
+  }
+
   cycleStrategy(): void {
     if (!this.playing || !this.oneThumb) return;
     this.core.cycleStrategy();
