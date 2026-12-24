@@ -68,6 +68,24 @@ await sleep(300);
 const back = await join("198.51.100.3", { a: arena, r: resume });
 check("a dropped player gets their machine back", back.welcome?.you === you && back.welcome.resume !== resume, back.welcome?.you);
 
+// Ten people in one game, somewhere else so that nobody else is sent there.
+const team = [await join("198.51.100.10", { a: "oc-test" })];
+const full = { a: team[0].welcome.arena };
+while (team.length < 10) team.push(await join("198.51.100.10", full));
+const [, dropped, lost] = team;
+lost.input();
+dropped.ws.close();
+await sleep(300);
+const again = await join("198.51.100.10", { ...full, r: dropped.welcome.resume });
+check("a full game takes back someone who dropped", again.welcome?.arena === full.a && again.welcome.you === dropped.welcome.you, again.welcome?.arena);
+// This one's old connection is still open: a phone that lost its signal doesn't hang up.
+const moved = await join("198.51.100.10", { ...full, r: lost.welcome.resume });
+await sleep(300);
+check("and someone whose old connection lingers", moved.welcome?.arena === full.a && moved.welcome.you === lost.welcome.you, moved.welcome?.arena);
+check("which is then closed", lost.close === 4000, lost.close);
+const eleventh = await join("198.51.100.11", full);
+check("but nobody new", eleventh.welcome !== null && eleventh.welcome.arena !== full.a, eleventh.welcome?.arena);
+
 const house = [];
 let playing = true;
 setInterval(() => {
