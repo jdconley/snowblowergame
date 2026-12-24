@@ -1,7 +1,9 @@
 # Plowdown
 
 Clear zones. Bury rivals. Take the crown. A multiplayer snow-clearing game for the web and iOS.
-[Play the deployed build](https://plowdown.conleychaos.com) or read the [current rules and design notes](docs/plowdown.md).
+[Play it in your browser](https://plowdown.conleychaos.com) or get it free [on the App Store](https://apps.apple.com/app/id6849408307) for iPhone and iPad.
+
+Made by Conley Chaos LLC. Open source under the MIT license. Read the [current rules and design notes](docs/plowdown.md).
 The [original gameplay prototype](docs/GDD.md) describes the starting point.
 
 On touch screens, drag anywhere with one thumb to steer. The chute aims automatically.
@@ -108,4 +110,5 @@ give it the key.
 
 ## License
 
-MIT, see [LICENSE.md](LICENSE.md).
+MIT, see [LICENSE.md](LICENSE.md). The app's font, [Overpass](https://github.com/RedHatOfficial/Overpass), is under the
+[SIL Open Font License](apps/ios/App/Fonts/OFL.txt).
