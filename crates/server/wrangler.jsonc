@@ -21,7 +21,8 @@
     ]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Arena", "Lobby"] }],
-  // Joins per address, so nobody can spin up arenas in a loop.
-  "ratelimits": [{ "name": "JOINS", "namespace_id": "41017", "simple": { "limit": 40, "period": 60 } }],
+  // Joins per address, so nobody can spin up arenas in a loop. Room for a whole class to join, drop and
+  // join again in the same minute.
+  "ratelimits": [{ "name": "JOINS", "namespace_id": "41017", "simple": { "limit": 120, "period": 60 } }],
   "observability": { "enabled": true, "logs": { "invocation_logs": false } }
 }

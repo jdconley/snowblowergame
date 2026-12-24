@@ -9,22 +9,26 @@ fn bin(out: &[Out], to: ConnId) -> Vec<&Vec<u8>> {
         .collect()
 }
 
+fn code(id: ConnId) -> String {
+    format!("{id:032x}")
+}
+
 #[test]
 fn people_replace_bots_and_a_full_arena_says_no() {
     let mut a = Arena::new("t", 1);
     assert_eq!(a.world.count(), FILL);
     for i in 0..MAX_PLAYERS as u32 {
-        assert!(a.connect(i, i as u16, None).is_some(), "person {i}");
+        assert!(a.connect(i, i as u16, None, code(i)).is_some(), "person {i}");
         assert_eq!(a.world.count(), FILL.max(i as usize + 1));
     }
-    assert!(a.connect(99, 1, None).is_none());
+    assert!(a.connect(99, 1, None, code(99)).is_none());
     assert!(a.world.players.iter().flatten().all(|p| !p.bot));
 }
 
 #[test]
 fn a_dropped_player_comes_back_to_their_machine() {
     let mut a = Arena::new("t", 2);
-    let out = a.connect(1, 5, None).unwrap();
+    let out = a.connect(1, 5, None, code(1)).unwrap();
     let Data::Text(t) = &out[0].data else { panic!() };
     let v: serde_json::Value = serde_json::from_str(t).unwrap();
     let (slot, token) = (v["you"].as_u64().unwrap() as usize, v["resume"].as_str().unwrap().to_string());
@@ -33,13 +37,13 @@ fn a_dropped_player_comes_back_to_their_machine() {
     for _ in 0..100 {
         a.tick();
     }
-    let out = a.connect(2, 5, Some(&token)).unwrap();
+    let out = a.connect(2, 5, Some(&token), code(2)).unwrap();
     let Data::Text(t) = &out[0].data else { panic!() };
     assert_eq!(serde_json::from_str::<serde_json::Value>(t).unwrap()["you"], slot as u64);
     assert!(a.world.players[slot].as_ref().unwrap().score >= 321.0);
     // The old token is spent, and a stranger's doesn't work.
     a.disconnect(2);
-    assert_eq!(a.connect(3, 5, Some(&token)).map(|_| a.people()), Some(2));
+    assert_eq!(a.connect(3, 5, Some(&token), code(3)).map(|_| a.people()), Some(2));
     // Nobody comes back: the machine goes.
     a.disconnect(3);
     for _ in 0..20 * 21 {
@@ -50,9 +54,24 @@ fn a_dropped_player_comes_back_to_their_machine() {
 }
 
 #[test]
+fn a_code_to_come_back_with_is_the_one_given_and_says_nothing_about_the_world() {
+    let welcome = |code: &str| {
+        let mut a = Arena::new("t", 6);
+        let out = a.connect(1, 5, None, code.into()).unwrap();
+        let Data::Text(t) = &out[0].data else { panic!() };
+        let v: serde_json::Value = serde_json::from_str(t).unwrap();
+        (v["resume"].as_str().unwrap().to_string(), a.world.rng.bits())
+    };
+    let (one, other) = (welcome("one"), welcome("other"));
+    assert_eq!((one.0.as_str(), other.0.as_str()), ("one", "other"));
+    // The same seed plays the same round whatever the code.
+    assert_eq!(one.1, other.1);
+}
+
+#[test]
 fn inputs_apply_one_a_tick_and_are_acknowledged() {
     let mut a = Arena::new("t", 3);
-    a.connect(1, 0, None).unwrap();
+    a.connect(1, 0, None, code(1)).unwrap();
     for s in 1..=3u16 {
         a.message(1, &wire::input_msg(s, 0.5, 1));
     }
@@ -73,7 +92,7 @@ fn inputs_apply_one_a_tick_and_are_acknowledged() {
 #[test]
 fn someone_who_walks_away_is_let_go() {
     let mut a = Arena::new("t", 4);
-    a.connect(1, 0, None).unwrap();
+    a.connect(1, 0, None, code(1)).unwrap();
     let closed = (0..20 * 125).any(|s| {
         a.message(1, &wire::input_msg(s as u16, 0.0, 0));
         a.tick().iter().any(|o| o.data == Data::Close("idle"))
@@ -84,7 +103,7 @@ fn someone_who_walks_away_is_let_go() {
 #[test]
 fn a_snapshot_stays_small() {
     let mut a = Arena::new("t", 5);
-    a.connect(1, 0, None).unwrap();
+    a.connect(1, 0, None, code(1)).unwrap();
     let (mut total, mut n) = (0, 0);
     for _ in 0..20 * 120 {
         let out = a.tick();

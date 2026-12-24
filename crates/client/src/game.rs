@@ -159,7 +159,11 @@ impl Game {
         self.reward = None;
         self.driver = None;
         self.pointer.reset();
-        let hello = if mode == Mode::Watch { a.spectate(1) } else { a.connect(1, name, None).unwrap_or_default() };
+        let hello = if mode == Mode::Watch {
+            a.spectate(1)
+        } else {
+            a.connect(1, name, None, String::new()).unwrap_or_default()
+        };
         self.arena = Some(a);
         self.take_in(hello);
     }

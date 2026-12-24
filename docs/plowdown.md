@@ -97,6 +97,18 @@ load, rotation and recovery on a simulator.
 Run `cargo test --release -p snowblower-client local_motion -- --nocapture` to check
 the pose samples at 60, 90 and 120 Hz and continuity across network updates.
 
+## Server limits
+
+A home, a school or an office usually shares one internet address, so an address may hold 32
+connections: three full games of ten and two people over, or a whole class. On IPv6 a home counts as one
+address. If the line drops, its old connections make way for the people coming back. Someone turned away
+is told their network is crowded. Counts and addresses are only ever in memory.
+
+A client sends 20 short messages a second. A connection may keep up twice that, and may deliver ten
+seconds of play at once when a phone's signal comes back. Past either limit it's closed, and the player
+can come straight back to their machine. The numbers are in `crates/server/src/guard.rs`. With a server
+running, `node scripts/limits.mjs` checks them.
+
 ## Design references
 
 - [Paper.io 2](https://www.crazygames.com/game/paper-io-2), [Splix](https://splix.io/about)

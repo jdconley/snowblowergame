@@ -464,10 +464,12 @@ dependencies = [
 name = "snowblower-server"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "js-sys",
  "serde",
  "serde_json",
  "snowblower-sim",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "worker",
 ]

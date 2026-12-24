@@ -72,8 +72,9 @@ impl Arena {
     }
 
     /// Sits someone down: back at their own machine if `resume` is one we're holding, else at a new one.
+    /// `code` is what they'd come back with: whoever has it gets the machine, so online it must be a secret.
     /// Nothing comes back if the arena is full.
-    pub fn connect(&mut self, id: ConnId, name: u16, resume: Option<&str>) -> Option<Vec<Out>> {
+    pub fn connect(&mut self, id: ConnId, name: u16, resume: Option<&str>, code: String) -> Option<Vec<Out>> {
         let held = resume.and_then(|r| self.away.iter().position(|a| a.resume == r));
         let slot = match held {
             Some(i) => {
@@ -93,12 +94,14 @@ impl Arena {
                 self.world.join(name, false)?
             }
         };
-        let resume = format!("{:016x}{:016x}", self.world.rng.bits(), self.world.rng.bits());
+        // The code used to be drawn here. Still taking the numbers keeps every seed's round as it was.
+        self.world.rng.bits();
+        self.world.rng.bits();
         self.world.fill(FILL);
         let welcome = Text::Welcome {
             you: slot,
             arena: &self.id,
-            resume: &resume,
+            resume: &code,
             rules: &RULES,
             map: self.world.map(),
             round: self.world.round,
@@ -109,7 +112,7 @@ impl Arena {
             Out { to: Some(id), data: Data::Binary(wire::grid(&self.world)) },
         ];
         let tick = self.world.tick;
-        self.conns.push(Conn { id, slot, resume, inputs: Vec::new(), last: (0.0, 0), active: tick, emote_at: 0 });
+        self.conns.push(Conn { id, slot, resume: code, inputs: Vec::new(), last: (0.0, 0), active: tick, emote_at: 0 });
         Some(out)
     }
 
