@@ -56,7 +56,7 @@ fn online(lag: f64, seconds: f64) -> (Game, f64, f64) {
     let mut g = Game::new(5);
     g.online();
     let (mut down, mut up) = (VecDeque::new(), VecDeque::new());
-    for o in arena.connect(7, 3, None).unwrap() {
+    for o in arena.connect(7, 3, None, "code".into()).unwrap() {
         down.push_back((lag, o.data));
     }
     let (mut now, mut next) = (0.0, 0.0);
@@ -110,7 +110,7 @@ fn the_client_snow_matches_the_server() {
     let mut arena = Arena::new("test", 4);
     let mut g = Game::new(5);
     g.online();
-    for o in arena.connect(1, 3, None).unwrap() {
+    for o in arena.connect(1, 3, None, "code".into()).unwrap() {
         deliver(&mut g, &o.data);
     }
     for _ in 0..TICK_HZ * 320 {
@@ -382,7 +382,7 @@ fn local_motion_is_continuous_across_mid_frame_acknowledgements() {
     let mut arena = Arena::new("test", 11);
     let mut g = Game::new(5);
     g.online();
-    for o in arena.connect(7, 3, None).unwrap().into_iter().chain(arena.tick()) {
+    for o in arena.connect(7, 3, None, "code".into()).unwrap().into_iter().chain(arena.tick()) {
         deliver(&mut g, &o.data);
     }
     for k in 0..40 {

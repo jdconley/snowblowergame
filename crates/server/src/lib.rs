@@ -3,9 +3,14 @@
 //! same Worker as static files (wrangler.jsonc).
 
 mod arena;
+mod guard;
 mod lobby;
+mod sockets;
 
 use worker::*;
+
+/// Carries an address between the Worker, the lobby and the arenas.
+const ADDRESS: &str = "X-Plowdown-Address";
 
 /// Where an arena lives: Cloudflare's location hints. An arena's id starts with one.
 const REGIONS: [&str; 9] = ["wnam", "enam", "sam", "weur", "eeur", "apac", "oc", "afr", "me"];
@@ -52,8 +57,9 @@ async fn join(req: Request, env: Env) -> Result<Response> {
     if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {
         return Response::error("Expected a WebSocket", 426);
     }
-    if let Some(ip) = req.headers().get("CF-Connecting-IP")?
-        && !env.rate_limiter("JOINS")?.limit(ip).await?.success
+    let address = req.headers().get("CF-Connecting-IP")?.map(|ip| guard::address(&ip));
+    if let Some(a) = &address
+        && !env.rate_limiter("JOINS")?.limit(a.clone()).await?.success
     {
         return Response::error("Slow down", 429);
     }
@@ -63,22 +69,46 @@ async fn join(req: Request, env: Env) -> Result<Response> {
     let resume = query(&url, "r").filter(|r| r.len() == 32 && r.bytes().all(|b| b.is_ascii_hexdigit()));
     let home = wish.as_deref().and_then(arena_region).unwrap_or_else(|| region(req.cf()));
     let lobby = env.durable_object("LOBBY")?.get_by_name_with_location_hint(home, home)?;
+    // The address goes in a header, because URLs end up in logs.
+    let ask = |url: &str, upgrade: bool| {
+        let headers = Headers::new();
+        if let Some(a) = &address {
+            headers.set(ADDRESS, a)?;
+        }
+        if upgrade {
+            headers.set("Upgrade", "websocket")?;
+        }
+        let mut init = RequestInit::new();
+        init.with_headers(headers);
+        Request::new_with_init(url, &init)
+    };
     let mut full = String::new();
     for _ in 0..3 {
-        let ask = format!("https://lobby/pick?region={home}&wish={}&full={full}", wish.as_deref().unwrap_or(""));
-        let id = lobby.fetch_with_str(&ask).await?.text().await?;
+        let pick = format!("https://lobby/pick?region={home}&wish={}&full={full}", wish.as_deref().unwrap_or(""));
+        let mut res = lobby.fetch_with_request(ask(&pick, false)?).await?;
+        if res.status_code() == 429 {
+            return turn_away();
+        }
+        let id = res.text().await?;
         let mut to = format!("https://arena/join?id={id}&n={name}");
         if let Some(r) = &resume {
             to += &format!("&r={r}");
         }
-        let mut init = RequestInit::new();
-        init.with_headers(Headers::from_iter([("Upgrade", "websocket")]));
         let stub = env.durable_object("ARENA")?.get_by_name_with_location_hint(&id, home)?;
-        let res = stub.fetch_with_request(Request::new_with_init(&to, &init)?).await?;
+        let res = stub.fetch_with_request(ask(&to, true)?).await?;
         if res.status_code() != 409 {
             return Ok(res);
         }
         full = id;
     }
     Response::error("Every arena is full", 503)
+}
+
+/// Too many sockets from one address. A page can't read why an upgrade was refused, so this one goes
+/// through and then says so. Clients that don't know the code try again a few times, then give up.
+fn turn_away() -> Result<Response> {
+    let pair = WebSocketPair::new()?;
+    pair.server.accept()?;
+    pair.server.close(Some(4003), Some("crowded"))?;
+    Response::from_websocket(pair.client)
 }

@@ -7,12 +7,18 @@ import { el, icon, put } from "./dom";
 import { GameHud } from "./hud";
 import { Input } from "./input";
 import { Lobby } from "./lobby";
-import { Net } from "./net";
+import { type Gone, Net } from "./net";
 import { Renderer } from "./render";
 
 const ui = document.querySelector<HTMLElement>("#ui");
 const canvas = document.querySelector<HTMLCanvasElement>("#view");
 if (!ui || !canvas) throw new Error("The page is missing its canvas.");
+
+const GONE: Record<Gone, string> = {
+  idle: "You stepped away.",
+  crowded: "Too many players on your network. Try again when someone leaves.",
+  lost: "Can't reach the server.",
+};
 
 try {
   await start(ui, canvas);
@@ -83,7 +89,7 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
     binary: (b) => core.binary(b),
     waiting: () => (playing ? hud.say("Reconnecting") : lobby.busy(true)),
     gone(why) {
-      toTitle(why === "idle" ? "You stepped away." : "Can't reach the server.");
+      toTitle(GONE[why]);
     },
   });
   const join = (): void => {

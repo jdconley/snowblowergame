@@ -11,7 +11,7 @@
     "deploy": "pnpm build && pnpm --filter @snowblower/server run deploy",
     "lint": "eslint .",
     "typecheck": "pnpm -r --if-present typecheck",
-    "test": "cargo test --release -p snowblower-sim -p snowblower-client",
+    "test": "cargo test --release -p snowblower-sim -p snowblower-client -p snowblower-server",
     "check": "cargo fmt --check && cargo clippy --workspace --exclude snowblower-server --all-targets -- -D warnings && cargo clippy -p snowblower-server --target wasm32-unknown-unknown -- -D warnings && pnpm lint && pnpm typecheck && pnpm test"
   },
   "devDependencies": {

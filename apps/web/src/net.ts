@@ -6,22 +6,31 @@ export interface NetEvents {
   /** Trying to get back in. */
   waiting(): void;
   /** Given up, or been let go. */
-  gone(why: "idle" | "lost"): void;
+  gone(why: Gone): void;
 }
 
+export type Gone = "idle" | "crowded" | "lost";
+
 const TRIES = 6;
+const IDLE = 4000;
+const CROWDED = 4003;
 
 export class Net {
   private ws: WebSocket | null = null;
   private tries = 0;
   private timer = 0;
   private name = 0;
+  /** Out of the game with the page hidden: a hidden page doesn't play, so it rejoins when it's back. */
+  private away = false;
   arena = "";
   resume = "";
   private readonly on: NetEvents;
 
   constructor(on: NetEvents) {
     this.on = on;
+    document.addEventListener("visibilitychange", () => {
+      if (this.away) this.again();
+    });
   }
 
   join(name: number, arena: string): void {
@@ -35,6 +44,7 @@ export class Net {
 
   leave(): void {
     clearTimeout(this.timer);
+    this.away = false;
     const ws = this.ws;
     this.ws = null;
     ws?.close();
@@ -42,6 +52,11 @@ export class Net {
 
   send(b: Uint8Array<ArrayBuffer>): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(b);
+  }
+
+  private again(): void {
+    this.away = document.hidden;
+    if (!this.away) this.open();
   }
 
   private open(): void {
@@ -60,12 +75,17 @@ export class Net {
     ws.onclose = ({ code }) => {
       if (this.ws !== ws) return;
       this.ws = null;
-      if (code === 4000 || ++this.tries > TRIES) {
-        this.on.gone(code === 4000 ? "idle" : "lost");
+      if (code === IDLE) {
+        this.on.gone("idle");
+        return;
+      }
+      // Someone with a machine to get back to keeps trying: room may only just have been made.
+      if ((code === CROWDED && !this.resume) || ++this.tries > TRIES) {
+        this.on.gone(code === CROWDED ? "crowded" : "lost");
         return;
       }
       this.on.waiting();
-      this.timer = window.setTimeout(() => this.open(), Math.min(4000, 250 * 2 ** this.tries) * (0.7 + Math.random() * 0.6));
+      this.timer = window.setTimeout(() => this.again(), Math.min(4000, 250 * 2 ** this.tries) * (0.7 + Math.random() * 0.6));
     };
   }
 }

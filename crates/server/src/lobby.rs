@@ -1,9 +1,14 @@
 //! Which arenas in a region are running and how full they are. Arenas report in; joins ask for a seat.
 
-use crate::query;
+use crate::guard::PER_ADDRESS;
+use crate::sockets::Homes;
+use crate::{ADDRESS, query};
+use futures_util::future::{Either, join_all, select};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::pin::pin;
+use std::time::Duration;
 use worker::*;
 
 /// People in an arena before new arrivals start another, leaving room for friends with a link.
@@ -12,71 +17,280 @@ const FULL: u32 = 10;
 /// Arenas report at least every minute; one that hasn't for this long is gone.
 const STALE_MS: f64 = 150_000.0;
 
+/// How long an arena gets to say who's in it before a join goes ahead without it.
+const PATIENCE: Duration = Duration::from_secs(1);
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Seats {
     people: u32,
     seen: f64,
+    /// Sockets by address. Never stored: a lobby that has restarted or been asleep asks again.
+    #[serde(skip)]
+    homes: Homes,
+    /// Whether `homes` has been asked for.
+    #[serde(skip)]
+    asked: bool,
+    /// Whether `homes` is what the arena itself said, give or take seats promised since.
+    #[serde(skip)]
+    told: bool,
 }
 
-#[durable_object]
+/// Someone who wants a seat.
+#[derive(Default)]
+struct Ask {
+    region: String,
+    /// The arena they'd like.
+    wish: Option<String>,
+    /// The one that just turned them away.
+    full: Option<String>,
+    /// Their address.
+    home: Option<String>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Board(BTreeMap<String, Seats>);
+
+impl Board {
+    fn expire(&mut self, now: f64) {
+        self.0.retain(|_, s| now - s.seen < STALE_MS);
+    }
+
+    fn report(&mut self, id: String, people: u32, homes: Homes, now: f64) {
+        if people == 0 {
+            self.0.remove(&id);
+        } else {
+            self.0.insert(id, Seats { people, seen: now, homes, asked: true, told: true });
+        }
+    }
+
+    /// Arenas nobody has asked about addresses yet. Each comes up once, so a rush of joins after a
+    /// restart doesn't ask them all over and over.
+    fn unasked(&mut self) -> Vec<String> {
+        let new = |(id, s): (&String, &mut Seats)| (!std::mem::replace(&mut s.asked, true)).then(|| id.clone());
+        self.0.iter_mut().filter_map(new).collect()
+    }
+
+    /// Adds an arena's answer to any seats promised since it was asked, unless it has reported meanwhile.
+    fn learn(&mut self, id: &str, homes: Homes) {
+        if let Some(s) = self.0.get_mut(id)
+            && !std::mem::replace(&mut s.told, true)
+        {
+            for (home, n) in homes {
+                *s.homes.entry(home).or_default() += n;
+            }
+        }
+    }
+
+    fn held(&self, home: &str) -> u32 {
+        self.0.values().filter_map(|s| s.homes.get(home)).sum()
+    }
+
+    /// The arenas an address is in, if it has all the sockets it may.
+    fn crowded(&self, home: &str) -> Vec<String> {
+        let within = |(id, s): (&String, &Seats)| s.homes.contains_key(home).then(|| id.clone());
+        if self.held(home) < PER_ADDRESS { Vec::new() } else { self.0.iter().filter_map(within).collect() }
+    }
+
+    /// Replaces how many sockets an address was thought to have in an arena.
+    fn correct(&mut self, id: &str, home: &str, homes: &Homes) {
+        if let Some(s) = self.0.get_mut(id) {
+            s.homes.insert(home.into(), homes.get(home).copied().unwrap_or(0));
+        }
+    }
+
+    /// The arena to try, or nothing if the address has all the sockets it may.
+    fn pick(&mut self, ask: &Ask, now: f64, code: impl Fn() -> String) -> Option<String> {
+        if let Some(s) = ask.full.as_ref().and_then(|id| self.0.get_mut(id)) {
+            s.people = FULL;
+            // It was counted there when it was sent.
+            if let Some(n) = ask.home.as_ref().and_then(|h| s.homes.get_mut(h)) {
+                *n = n.saturating_sub(1);
+            }
+        }
+        if ask.home.as_ref().is_some_and(|h| self.held(h) >= PER_ADDRESS) {
+            return None;
+        }
+        let wish = ask.wish.clone().filter(|w| self.0.get(w).is_some_and(|s| s.people < FULL));
+        let best = || self.0.iter().filter(|(_, s)| s.people < COMFY).max_by_key(|(_, s)| s.people);
+        let id =
+            wish.or_else(|| best().map(|(id, _)| id.clone())).unwrap_or_else(|| format!("{}-{}", ask.region, code()));
+        let seats = self.0.entry(id.clone()).or_insert_with(|| Seats { asked: true, ..Seats::default() });
+        seats.people += 1;
+        seats.seen = now;
+        if let Some(home) = &ask.home {
+            *seats.homes.entry(home.clone()).or_default() += 1;
+        }
+        Some(id)
+    }
+}
+
+#[durable_object(fetch)]
 pub struct Lobby {
     state: State,
-    arenas: RefCell<Option<BTreeMap<String, Seats>>>,
+    env: Env,
+    board: RefCell<Option<Board>>,
 }
 
 impl DurableObject for Lobby {
-    fn new(state: State, _env: Env) -> Self {
-        Self { state, arenas: RefCell::new(None) }
+    fn new(state: State, env: Env) -> Self {
+        Self { state, env, board: RefCell::new(None) }
     }
 
-    async fn fetch(&self, req: Request) -> Result<Response> {
+    /// `/report?id=&people=`, with sockets by address as the body, or `/pick?region=&wish=&full=`, with
+    /// the address in a header: URLs end up in logs.
+    async fn fetch(&self, mut req: Request) -> Result<Response> {
         let url = req.url()?;
-        if self.arenas.borrow().is_none() {
+        if self.board.borrow().is_none() {
             let saved = self.state.storage().get("arenas").await?.unwrap_or_default();
-            self.arenas.borrow_mut().get_or_insert(saved);
+            self.board.borrow_mut().get_or_insert(saved);
         }
-        let now = Date::now().as_millis() as f64;
-        let reply = {
-            let mut guard = self.arenas.borrow_mut();
-            let arenas = guard.get_or_insert_default();
-            arenas.retain(|_, s| now - s.seen < STALE_MS);
-            match url.path() {
-                "/report" => {
-                    let id = query(&url, "id").unwrap_or_default();
-                    let people = query(&url, "people").and_then(|n| n.parse().ok()).unwrap_or(0);
-                    if people == 0 {
-                        arenas.remove(&id);
-                    } else {
-                        arenas.insert(id, Seats { people, seen: now });
-                    }
-                    String::new()
-                }
-                _ => {
-                    let full = query(&url, "full").unwrap_or_default();
-                    if let Some(s) = arenas.get_mut(&full) {
-                        s.people = FULL;
-                    }
-                    let wish = query(&url, "wish").filter(|w| arenas.get(w).is_some_and(|s| s.people < FULL));
-                    let best = || arenas.iter().filter(|(_, s)| s.people < COMFY).max_by_key(|(_, s)| s.people);
-                    let id = match wish.or_else(|| best().map(|(id, _)| id.clone())) {
-                        Some(id) => id,
-                        None => format!("{}-{}", query(&url, "region").unwrap_or_default(), code()),
-                    };
-                    let seats = arenas.entry(id.clone()).or_default();
-                    seats.people += 1;
-                    seats.seen = now;
-                    id
-                }
+        let now = || Date::now().as_millis() as f64;
+        let id = if url.path() == "/report" {
+            let homes = req.json().await.unwrap_or_default();
+            let people = query(&url, "people").and_then(|n| n.parse().ok()).unwrap_or(0);
+            self.with(|b| {
+                b.expire(now());
+                b.report(query(&url, "id").unwrap_or_default(), people, homes, now());
+            });
+            None
+        } else {
+            let ask = Ask {
+                region: query(&url, "region").unwrap_or_default(),
+                wish: query(&url, "wish"),
+                full: query(&url, "full"),
+                home: req.headers().get(ADDRESS)?,
+            };
+            self.with(|b| b.expire(now()));
+            let new = self.with(Board::unasked);
+            self.ask(new, None, Board::learn).await;
+            if let Some(home) = &ask.home {
+                let crowded = self.with(|b| b.crowded(home));
+                self.ask(crowded, Some(home), |b, id, homes| b.correct(id, home, &homes)).await;
             }
+            let id = self.with(|b| b.pick(&ask, now(), code));
+            if id.is_none() {
+                return Response::error("Too many from one address", 429);
+            }
+            id
         };
-        let snapshot = self.arenas.borrow().clone();
-        self.state.storage().put("arenas", snapshot.unwrap_or_default()).await?;
-        Response::ok(reply)
+        let snapshot = self.with(|b| b.clone());
+        self.state.storage().put("arenas", snapshot).await?;
+        Response::ok(id.unwrap_or_default())
     }
+}
+
+impl Lobby {
+    fn with<T>(&self, f: impl FnOnce(&mut Board) -> T) -> T {
+        f(self.board.borrow_mut().get_or_insert_default())
+    }
+
+    /// Asks arenas who's in them. With an address, they first let go of its sockets that have gone quiet.
+    /// An arena that doesn't answer is left as it was until it next reports.
+    async fn ask(&self, ids: Vec<String>, clear: Option<&str>, then: impl Fn(&mut Board, &str, Homes)) {
+        let then = &then;
+        join_all(ids.iter().map(|id| async move {
+            let answer = pin!(homes(&self.env, id, clear));
+            if let Either::Left((Ok(homes), _)) = select(answer, Delay::from(PATIENCE)).await {
+                self.with(|b| then(b, id, homes));
+            }
+        }))
+        .await;
+    }
+}
+
+async fn homes(env: &Env, id: &str, clear: Option<&str>) -> Result<Homes> {
+    let headers = Headers::new();
+    if let Some(home) = clear {
+        headers.set(ADDRESS, home)?;
+    }
+    let mut init = RequestInit::new();
+    init.with_headers(headers);
+    let arena = env.durable_object("ARENA")?.get_by_name(id)?;
+    arena.fetch_with_request(Request::new_with_init("https://arena/homes", &init)?).await?.json().await
 }
 
 /// Four letters, without the ones that get misread.
 fn code() -> String {
     const LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz";
     (0..4).map(|_| LETTERS[(js_sys::Math::random() * LETTERS.len() as f64) as usize] as char).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn ask(home: &str) -> Ask {
+        Ask { region: "wnam".into(), home: Some(home.into()), ..Ask::default() }
+    }
+
+    fn codes() -> impl Fn() -> String {
+        let n = Cell::new(0);
+        move || {
+            n.set(n.get() + 1);
+            format!("{:04}", n.get())
+        }
+    }
+
+    #[test]
+    fn an_address_gets_so_many_seats_and_no_more() {
+        let (mut b, code) = (Board::default(), codes());
+        for i in 0..PER_ADDRESS {
+            assert!(b.pick(&ask("a"), 0.0, &code).is_some(), "seat {i}");
+        }
+        assert!(b.pick(&ask("a"), 0.0, &code).is_none());
+        // A link to a game doesn't get around it, and nobody else is affected.
+        let wish = b.0.keys().next_back().cloned();
+        assert!(b.pick(&Ask { wish, ..ask("a") }, 0.0, &code).is_none());
+        assert!(b.pick(&ask("b"), 0.0, &code).is_some());
+        // Someone leaves, so someone can come.
+        let (id, people) = b.0.iter().map(|(id, s)| (id.clone(), s.people)).next().unwrap();
+        b.report(id, people, Homes::from([("a".into(), 1)]), 0.0);
+        assert!(b.pick(&ask("a"), 0.0, &code).is_some());
+    }
+
+    #[test]
+    fn a_full_arena_does_not_use_up_a_seat() {
+        let (mut b, code) = (Board::default(), codes());
+        let id = b.pick(&ask("a"), 0.0, &code).unwrap();
+        let next = b.pick(&Ask { full: Some(id.clone()), ..ask("a") }, 0.0, &code).unwrap();
+        assert_ne!(id, next);
+        assert_eq!(b.held("a"), 1);
+    }
+
+    #[test]
+    fn addresses_are_never_stored_and_are_asked_for_again() {
+        let (mut b, code) = (Board::default(), codes());
+        let id = b.pick(&ask("203.0.113.7"), 0.0, &code).unwrap();
+        let saved = serde_json::to_string(&b).unwrap();
+        assert!(!saved.contains("203.0.113.7") && !saved.contains("homes"), "{saved}");
+
+        let mut b: Board = serde_json::from_str(&saved).unwrap();
+        assert_eq!(b.unasked(), [id.clone()]);
+        assert!(b.unasked().is_empty(), "asked twice");
+        // Someone may be given a seat before the answer comes.
+        b.pick(&ask("203.0.113.7"), 0.0, &code).unwrap();
+        b.learn(&id, Homes::from([("203.0.113.7".into(), PER_ADDRESS - 1)]));
+        assert!(b.pick(&ask("203.0.113.7"), 0.0, &code).is_none());
+        // An answer that comes after a report says nothing new.
+        b.report(id.clone(), 1, Homes::from([("203.0.113.7".into(), 1)]), 0.0);
+        b.learn(&id, Homes::from([("203.0.113.7".into(), 1)]));
+        assert_eq!(b.held("203.0.113.7"), 1);
+    }
+
+    #[test]
+    fn a_house_whose_line_dropped_gets_back_in() {
+        let (mut b, code) = (Board::default(), codes());
+        while b.pick(&ask("a"), 0.0, &code).is_some() {}
+        let arenas = b.crowded("a");
+        assert_eq!(arenas.len(), b.0.len());
+        assert!(b.crowded("b").is_empty());
+        // The arenas have let go of the sockets nobody is behind.
+        for id in &arenas {
+            b.correct(id, "a", &Homes::new());
+        }
+        assert!(b.crowded("a").is_empty());
+        assert!(b.pick(&ask("a"), 0.0, &code).is_some());
+    }
 }
