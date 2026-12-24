@@ -2,7 +2,7 @@ import Foundation
 
 /// The socket: joins, rejoins when the line drops, and says when it can't.
 final class Net {
-    enum End { case idle, lost }
+    enum End { case idle, crowded, lost }
 
     var onText: (String) -> Void = { _ in }
     var onBinary: (Data) -> Void = { _ in }
@@ -67,8 +67,11 @@ final class Net {
                 if Task.isCancelled { return }
             }
             failures += 1
-            if s.closeCode.rawValue == 4000 { return onGone(.idle) }
-            if failures > Self.tries { return onGone(.lost) }
+            let code = s.closeCode.rawValue
+            if code == 4000 { return onGone(.idle) }
+            // Someone with a machine to get back to keeps trying: room may only just have been made.
+            let crowded = code == 4003
+            if crowded && resume.isEmpty || failures > Self.tries { return onGone(crowded ? .crowded : .lost) }
             onWaiting()
             let wait = min(4, 0.25 * pow(2, Double(failures))) * .random(in: 0.7 ... 1.3)
             try? await Task.sleep(for: .seconds(wait))

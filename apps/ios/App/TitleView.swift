@@ -123,7 +123,7 @@ struct TitleView: View {
             .disabled(game.phase == .connecting)
 
             if !game.note.isEmpty {
-                Text(game.note).foregroundStyle(Color.yellowSign).font(.sign(14, 800))
+                Text(game.note).foregroundStyle(Color.yellowSign).font(.sign(14, 800)).minimumScaleFactor(0.7)
             }
             HStack(spacing: 6) {
                 menuButton("Offline", "person.fill") { game.solo() }

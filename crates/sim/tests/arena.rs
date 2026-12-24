@@ -54,6 +54,30 @@ fn a_dropped_player_comes_back_to_their_machine() {
 }
 
 #[test]
+fn a_player_whose_old_connection_lingers_takes_their_seat_back() {
+    let mut a = Arena::new("t", 7);
+    let slot_of = |out: &[Out]| {
+        let Data::Text(t) = &out[0].data else { panic!() };
+        serde_json::from_str::<serde_json::Value>(t).unwrap()["you"].as_u64().unwrap() as usize
+    };
+    let slot = slot_of(&a.connect(0, 0, None, code(0)).unwrap());
+    for i in 1..MAX_PLAYERS as u32 {
+        a.connect(i, i as u16, None, code(i)).unwrap();
+    }
+    a.world.players[slot].as_mut().unwrap().score = 321.0;
+    // Nobody told the arena that 0 has gone, and it's full.
+    let out = a.connect(50, 0, Some(&code(0)), code(50)).expect("their own seat");
+    assert_eq!(slot_of(&out), slot);
+    assert!(a.world.players[slot].as_ref().unwrap().score >= 321.0);
+    assert!(out.iter().any(|o| o.to == Some(0) && matches!(o.data, Data::Close(_))), "the old one is let go");
+    assert_eq!((a.people(), a.connected()), (MAX_PLAYERS, MAX_PLAYERS));
+    // The old connection's last words change nothing, and strangers still find it full.
+    a.disconnect(0);
+    assert_eq!(a.connected(), MAX_PLAYERS);
+    assert!(a.connect(51, 1, Some("junk"), code(51)).is_none());
+}
+
+#[test]
 fn a_code_to_come_back_with_is_the_one_given_and_says_nothing_about_the_world() {
     let welcome = |code: &str| {
         let mut a = Arena::new("t", 6);

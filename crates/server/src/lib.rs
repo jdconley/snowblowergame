@@ -52,7 +52,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 }
 
 /// `/ws?n=<name>&a=<arena>&r=<resume>`: finds a seat and hands the socket to its arena. `a` (an invite, or
-/// the game you dropped out of) is a wish: if that arena is full or gone you get the best other one.
+/// the game you dropped out of) is a wish: if that arena is full or gone you get the best other one. A full
+/// one still has the seat it's holding for you.
 async fn join(req: Request, env: Env) -> Result<Response> {
     if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {
         return Response::error("Expected a WebSocket", 426);
@@ -82,9 +83,11 @@ async fn join(req: Request, env: Env) -> Result<Response> {
         init.with_headers(headers);
         Request::new_with_init(url, &init)
     };
+    let back = resume.is_some() as u8;
     let mut full = String::new();
     for _ in 0..3 {
-        let pick = format!("https://lobby/pick?region={home}&wish={}&full={full}", wish.as_deref().unwrap_or(""));
+        let wish = wish.as_deref().unwrap_or("");
+        let pick = format!("https://lobby/pick?region={home}&wish={wish}&back={back}&full={full}");
         let mut res = lobby.fetch_with_request(ask(&pick, false)?).await?;
         if res.status_code() == 429 {
             return turn_away();
