@@ -41,6 +41,8 @@ struct Ask {
     region: String,
     /// The arena they'd like.
     wish: Option<String>,
+    /// They were in it, so it may be holding their seat.
+    back: bool,
     /// The one that just turned them away.
     full: Option<String>,
     /// Their address.
@@ -111,12 +113,16 @@ impl Board {
         if ask.home.as_ref().is_some_and(|h| self.held(h) >= PER_ADDRESS) {
             return None;
         }
-        let wish = ask.wish.clone().filter(|w| self.0.get(w).is_some_and(|s| s.people < FULL));
+        // An arena counts the seats it holds, so to someone coming back a full one isn't. Only it can tell,
+        // and it's always the first to be asked: once anywhere has said no, theirs has.
+        let back = ask.back && ask.full.is_none();
+        let wish = ask.wish.clone().filter(|w| self.0.get(w).is_some_and(|s| back || s.people < FULL));
+        let held = back && wish.is_some();
         let best = || self.0.iter().filter(|(_, s)| s.people < COMFY).max_by_key(|(_, s)| s.people);
         let id =
             wish.or_else(|| best().map(|(id, _)| id.clone())).unwrap_or_else(|| format!("{}-{}", ask.region, code()));
         let seats = self.0.entry(id.clone()).or_insert_with(|| Seats { asked: true, ..Seats::default() });
-        seats.people += 1;
+        seats.people += !held as u32;
         seats.seen = now;
         if let Some(home) = &ask.home {
             *seats.homes.entry(home.clone()).or_default() += 1;
@@ -137,7 +143,7 @@ impl DurableObject for Lobby {
         Self { state, env, board: RefCell::new(None) }
     }
 
-    /// `/report?id=&people=`, with sockets by address as the body, or `/pick?region=&wish=&full=`, with
+    /// `/report?id=&people=`, with sockets by address as the body, or `/pick?region=&wish=&back=&full=`, with
     /// the address in a header: URLs end up in logs.
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         let url = req.url()?;
@@ -158,6 +164,7 @@ impl DurableObject for Lobby {
             let ask = Ask {
                 region: query(&url, "region").unwrap_or_default(),
                 wish: query(&url, "wish"),
+                back: query(&url, "back").as_deref() == Some("1"),
                 full: query(&url, "full"),
                 home: req.headers().get(ADDRESS)?,
             };
@@ -257,6 +264,26 @@ mod tests {
         let next = b.pick(&Ask { full: Some(id.clone()), ..ask("a") }, 0.0, &code).unwrap();
         assert_ne!(id, next);
         assert_eq!(b.held("a"), 1);
+    }
+
+    #[test]
+    fn someone_coming_back_is_sent_to_the_game_holding_their_seat() {
+        let (mut b, code) = (Board::default(), codes());
+        b.report("wnam-aaaa".into(), FULL, Homes::new(), 0.0);
+        let wish = Some("wnam-aaaa".to_string());
+        // A full game of friends drops, and all of them come back before it next reports.
+        for i in 0..FULL {
+            let back = Ask { wish: wish.clone(), back: true, ..ask("a") };
+            assert_eq!(b.pick(&back, 0.0, &code), wish, "friend {i}");
+        }
+        assert_eq!(b.0["wnam-aaaa"].people, FULL);
+        // It's still full to anyone new, and to someone it isn't holding a seat for.
+        assert_ne!(b.pick(&Ask { wish: wish.clone(), ..ask("b") }, 0.0, &code), wish);
+        let refused = Ask { wish: wish.clone(), back: true, full: wish.clone(), ..ask("b") };
+        let other = b.pick(&refused, 0.0, &code);
+        assert_ne!(other, wish);
+        let refused_again = Ask { full: other, ..refused };
+        assert_ne!(b.pick(&refused_again, 0.0, &code), wish);
     }
 
     #[test]

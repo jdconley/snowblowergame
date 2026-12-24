@@ -75,6 +75,11 @@ impl Arena {
     /// `code` is what they'd come back with: whoever has it gets the machine, so online it must be a secret.
     /// Nothing comes back if the arena is full.
     pub fn connect(&mut self, id: ConnId, name: u16, resume: Option<&str>, code: String) -> Option<Vec<Out>> {
+        // When a phone loses its signal nobody hangs up, so their old connection can still be in the seat.
+        let old = resume.and_then(|r| self.conns.iter().find(|c| !r.is_empty() && c.resume == r)).map(|c| c.id);
+        if let Some(old) = old {
+            self.disconnect(old);
+        }
         let held = resume.and_then(|r| self.away.iter().position(|a| a.resume == r));
         let slot = match held {
             Some(i) => {
@@ -107,10 +112,11 @@ impl Arena {
             round: self.world.round,
             roster: wire::roster(&self.world),
         };
-        let out = vec![
+        let mut out = vec![
             Out { to: Some(id), data: text(&welcome) },
             Out { to: Some(id), data: Data::Binary(wire::grid(&self.world)) },
         ];
+        out.extend(old.map(|old| Out { to: Some(old), data: Data::Close("moved") }));
         let tick = self.world.tick;
         self.conns.push(Conn { id, slot, resume: code, inputs: Vec::new(), last: (0.0, 0), active: tick, emote_at: 0 });
         Some(out)
