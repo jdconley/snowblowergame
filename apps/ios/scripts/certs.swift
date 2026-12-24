@@ -1,10 +1,11 @@
 #!/usr/bin/env swift
 // Lists and revokes the team's development signing certificates through the App Store Connect API.
-// CI needs it because every fresh runner's `xcodebuild archive -allowProvisioningUpdates` mints an
-// "Apple Development: Created via API" certificate, and the team can only hold a few of them.
+// A signed `xcodebuild archive -allowProvisioningUpdates` with an API key mints an "Apple Development:
+// Created via API" certificate on a fresh machine, and the team can only hold a few of them. CI archives
+// unsigned now, so this is its safety net.
 //
 //   scripts/certs.swift                       list the development certificates
-//   scripts/certs.swift --revoke SERIAL ...   revoke these (the runner's own, after the archive)
+//   scripts/certs.swift --revoke SERIAL ...   revoke these (the runner's own, after the upload)
 //   scripts/certs.swift --revoke-api-created  revoke every development certificate created through
 //                                             the API (only CI runners make those; a Mac signed in to
 //                                             Xcode names its certificates after its user)

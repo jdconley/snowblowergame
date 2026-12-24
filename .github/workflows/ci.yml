@@ -1,6 +1,10 @@
 name: CI
 
-# Checks every pull request, and every push to main, which then deploys the server and web game.
+# Checks and builds every pull request, and every push to main, which then deploys the server and web game.
+#
+# The Cloudflare token never shares a machine with code that a contribution can change: `build` compiles
+# everything with no secrets, and `deploy` uploads what it made. Besides wrangler, locked by
+# .github/deploy/package-lock.json, only this file and .github/deploy run beside the token.
 on:
   pull_request:
   push:
@@ -22,6 +26,8 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -35,47 +41,85 @@ jobs:
       - run: mkdir -p apps/web/src/generated && pnpm build
       - run: pnpm check
 
-  deploy:
-    name: Deploy the server and web game
-    needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  build:
+    name: Build the server and web game
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # On main, one at a time, so deploys happen in the order of the pushes.
     concurrency:
-      group: deploy
-      cancel-in-progress: false
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      group: build-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
-      - name: Check the Cloudflare credentials
-        id: creds
-        run: |
-          # Until the secrets exist the deploy is skipped, not failed.
-          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice title=Deploy::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is unset, so the deploy is skipped. See README.md."
-          fi
-      - if: steps.creds.outputs.ready == 'true'
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - if: steps.creds.outputs.ready == 'true'
-        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - if: steps.creds.outputs.ready == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - name: Build and deploy
-        if: steps.creds.outputs.ready == 'true'
+      - name: Tools
         run: |
           rustup toolchain install "$RUST" --profile minimal --target wasm32-unknown-unknown
           rustup default "$RUST"
           # worker-build must match the worker crate's version.
           cargo install worker-build --locked --version "$(grep -A1 'name = "worker"' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
           pnpm install --frozen-lockfile
-          mkdir -p apps/web/src/generated
-          pnpm run deploy
+      - name: Build
+        run: |
+          built="$RUNNER_TEMP/release/built"
+          mkdir -p apps/web/src/generated "$built"
+          pnpm build
+          pnpm --filter @snowblower/server exec wrangler deploy --dry-run --outdir "$built/worker"
+          cp -R crates/server/public "$built/public"
+      # What the deploy job does, up to the upload.
+      - name: Rehearse the deploy
+        run: |
+          npm ci --prefix .github/deploy --ignore-scripts
+          node .github/deploy/config.mjs "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          "$GITHUB_WORKSPACE/.github/deploy/node_modules/.bin/wrangler" deploy --config wrangler.json --dry-run
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-and-web
+          path: ${{ runner.temp }}/release/built
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Deploy the server and web game
+    needs: [check, build]
+    if: github.repository == 'jdconley/snowblowergame' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production # main only
+    timeout-minutes: 10
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      # No package cache here: the jobs that run contributed code can write to it.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --prefix .github/deploy --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-and-web
+          path: ${{ runner.temp }}/release/built
+      - run: node .github/deploy/config.mjs "$RUNNER_TEMP/release"
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # When Cloudflare refuses a slow-starting Worker, wrangler runs it here to profile it. Not beside the token.
+          MINIFLARE_WORKERD_PATH: /bin/false
+        # From here, not the checkout: wrangler loads any .env file where it runs.
+        working-directory: ${{ runner.temp }}/release
+        run: '"$GITHUB_WORKSPACE/.github/deploy/node_modules/.bin/wrangler" deploy --config wrangler.json'
       - name: Check it's up
-        if: steps.creds.outputs.ready == 'true'
         run: curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors https://{plowdown,snowblower}.conleychaos.com/healthz

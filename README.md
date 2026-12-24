@@ -72,22 +72,45 @@ node scripts/probe.mjs --players 4 --seconds 10
 
 ## Ship it
 
-Merging to `main` ships:
+`main` takes changes only through a pull request whose `Check` job passes. Merging ships:
 
 - **The app** (`.github/workflows/ios.yml`), when `apps/ios`, `crates/client` or `crates/sim` changed. It builds,
   uploads to TestFlight and sends the build to the Family and Friends group, with the commits since the last one as What
   to Test. The Internal group gets every build. Apple reviews the first build of each version before outside testers get
   it; later ones usually clear in minutes.
-  It uses the `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8` repository secrets, the App Store Connect key "Snowblower
-  CI". The key needs the Admin role to manage signing.
-- **The server and web game** (`.github/workflows/ci.yml`), once the checks pass. It uses the `CLOUDFLARE_API_TOKEN` and
-  `CLOUDFLARE_ACCOUNT_ID` repository secrets. The token, "Snowblower deploy", can edit Workers and `conleychaos.com`'s
-  Worker routes, nothing else.
+- **The server and web game** (`.github/workflows/ci.yml`), once the checks and the build pass.
+
+### The release keys
+
+Code from a pull request never runs on the same machine as a key. One job compiles with no secrets, and a second one signs
+or uploads what it made. The second runs in a GitHub environment that only `main` can use:
+
+| Environment | Secrets | What they are |
+| --- | --- | --- |
+| `testflight` | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | The App Store Connect key "Snowblower CI". It needs the Admin role to manage signing. |
+| `production` | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | The token "Snowblower deploy". It can edit Workers and `conleychaos.com`'s Worker routes, nothing else. |
+
+Set them on the environment, not the repository, where a workflow on any branch could read them:
+
+```bash
+gh secret set CLOUDFLARE_API_TOKEN --env production
+```
+
+Some files do run beside a key, so read any change to them closely: everything in `.github`, and `testflight.sh`,
+`certs.swift`, `distribute.swift` and `ExportOptions.plist` in `apps/ios`. A new setting in `crates/server/wrangler.jsonc`
+has to be allowed in `.github/deploy/config.mjs`. The deploy has its own locked copy of wrangler in `.github/deploy`; keep
+its version the same as `pnpm-workspace.yaml`'s. After changing it there:
+
+```bash
+npm install --prefix .github/deploy --package-lock-only --ignore-scripts
+```
+
+### By hand
 
 The app and the server share a wire format (`crates/sim/src/wire.rs`), and installed apps don't update at once. Keep the
 server able to talk to the last build.
 
-To send a build that's already uploaded to a TestFlight group:
+To send a build that's already uploaded to a TestFlight group, for example when a run failed after its upload:
 
 ```bash
 gh workflow run ios.yml --ref main -f build=202612181817 -f group="Family and Friends"
