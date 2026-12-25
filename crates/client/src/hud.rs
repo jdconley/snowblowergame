@@ -41,6 +41,21 @@ pub enum Sound {
     Start,
     Sun,
     Emote,
+    /// The snowball reaching each size, a note higher every time.
+    Grow1,
+    Grow2,
+    Grow3,
+    Grow4,
+    Grow5,
+    Grow6,
+    Grow7,
+    /// A rival taking a bite out of it.
+    Chip,
+}
+
+impl Sound {
+    pub const GROW: [Self; 7] =
+        [Self::Grow1, Self::Grow2, Self::Grow3, Self::Grow4, Self::Grow5, Self::Grow6, Self::Grow7];
 }
 
 #[derive(Serialize)]
@@ -59,6 +74,10 @@ struct Me {
     rank: usize,
     streak: u8,
     chute: u8,
+    /// Zones that have paid me this session, and what the last one paid. The count going up is the cue to
+    /// pour the snowball into the score.
+    banks: u32,
+    banked: u32,
 }
 
 #[derive(Serialize)]
@@ -179,6 +198,8 @@ pub fn json(g: &Game) -> String {
         rank: board.iter().position(|r| r.you).map_or(0, |i| i + 1),
         streak: g.snap.me.map_or(0, |m| m.streak),
         chute: g.chute,
+        banks: g.banks,
+        banked: g.banked,
     });
     let gold = g.gold_zone();
     let hud = Hud {

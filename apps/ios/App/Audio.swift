@@ -57,7 +57,7 @@ final class Audio {
             engine.connect(v, to: engine.mainMixerNode, format: mono)
             voices.append(v)
         }
-        for n in 1 ... 13 { shots[n] = Self.render(n, mono) }
+        for n in 1 ... 21 { shots[n] = Self.render(n, mono) }
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if self?.running == true { self?.start() } }
         }
@@ -161,6 +161,9 @@ final class Audio {
         case 10: run([79, 76, 72, 76, 79, 84], 0.12, 0.5, 0.2) // over
         case 11: run([72, 72, 79], 0.14, 0.26, 0.2) // start
         case 12: run([71, 74, 78, 81, 86], 0.11, 0.7, 0.14) // sun
+        // My snowball reaching each size, climbing a pentatonic scale.
+        case 14 ... 20: [.thump(500, 0.09, 0.22)] + run([[67, 69, 72, 74, 76, 79, 81][n - 14]], 0, 0.2, 0.15)
+        case 21: [.thump(1500, 0.1, 0.25), .tone(330, 190, 0, 0.16, 0.12, saw: false)] // a bite out of it
         default: [.tone(520, 880, 0, 0.12, 0.12, saw: false)] // emote
         }
     }
@@ -213,7 +216,8 @@ final class Haptics {
         case 2, 4: note.notificationOccurred(.success)
         case 5, 6: note.notificationOccurred(.error)
         case 7, 8: heavy.impactOccurred()
-        case 9: light.impactOccurred()
+        case 9, 21: light.impactOccurred()
+        case 14 ... 20: pick.selectionChanged()
         default: break
         }
     }

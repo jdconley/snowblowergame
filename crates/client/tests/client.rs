@@ -1,8 +1,12 @@
 use snowblower_client::game::{Game, Mode};
+use snowblower_client::hud::Sound;
 use snowblower_client::mesh;
+use snowblower_client::net::ZoneView;
+use snowblower_client::pot;
 use snowblower_client::scene::{INSTANCE, UNIFORMS};
 use snowblower_sim::arena::{Arena, Data};
 use snowblower_sim::config::*;
+use snowblower_sim::world::{Event, Phase, World};
 use std::collections::VecDeque;
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -409,4 +413,76 @@ fn local_motion_is_continuous_across_mid_frame_acknowledgements() {
             deliver(&mut g, &o.data);
         }
     }
+}
+
+/// Whatever the snowball said just before a zone finished is what the zone then paid.
+#[test]
+fn the_snowball_is_worth_what_it_pays() {
+    let (mut paid, mut shares_seen) = (0.0, 0);
+    for map in 0..3 {
+        let mut w = World::new(40 + map as u64);
+        w.start_round(map);
+        w.fill(8);
+        while w.phase == Phase::Play {
+            w.events.clear();
+            let (cells, gold, tick) = (w.cells.clone(), w.gold, w.tick);
+            w.step();
+            w.clean();
+            for e in &w.events {
+                let Event::Done { zone, finisher, shares, .. } = e else { continue };
+                let only =
+                    |n: usize| ZoneView { state: if n == *zone as usize { 1 } else { 2 }, ..ZoneView::default() };
+                let open: Vec<_> = (0..w.zones.len()).map(only).collect();
+                let pots = pot::tally(&cells, &w.raster.zone, &open, gold.filter(|g| *g == *zone as usize));
+                let value = zone_value(w.zones[*zone as usize].cells.len(), gold == Some(*zone as usize));
+                for s in shares {
+                    let bonus = if s.slot == *finisher { value * ZONE_FINISHER } else { 0.0 };
+                    let (said, got) = (pots[s.slot as usize] as f64, s.points as f64 - bonus);
+                    // The last sweep happens after the last count: a couple of rows of cells.
+                    assert!((got - said).abs() < 45.0, "map {map} tick {tick}: said {said:.0}, paid {got:.0}");
+                    (paid, shares_seen) = (paid + got, shares_seen + 1);
+                }
+            }
+        }
+    }
+    assert!(shares_seen > 60 && paid > 20_000.0, "{shares_seen} shares, {paid:.0} points");
+}
+
+#[test]
+fn a_snowball_grows_rolls_and_pours_into_the_score() {
+    let mut g = Game::new(21);
+    g.scene.view = (390.0, 844.0);
+    g.demo(4, 21);
+    let ball = mesh::NAMES.iter().position(|n| *n == "snowball").unwrap() as u32;
+    let (mut top, mut grew, mut rolled) = (0.0f32, Vec::new(), false);
+    for _ in 0..60 * 160 {
+        let (had, banks) = (g.pots[g.you as usize], g.banks);
+        g.sounds.clear();
+        g.frame(FRAME);
+        let pot = g.pots[g.you as usize];
+        top = top.max(pot);
+        grew.extend(g.sounds.iter().filter_map(|s| Sound::GROW.iter().position(|n| n == s)));
+        rolled |= g.scene.batches.chunks(3).any(|b| b[0] == ball && b[2] == 1);
+        if g.banks > banks {
+            assert!(g.banked > 0 && pot < had, "paid {} but went {had} to {pot}", g.banked);
+        }
+        if g.snap.over {
+            break;
+        }
+    }
+    assert!(g.snap.over && rolled && g.banks > 1 && top > 200.0, "{} banks, {top} at most", g.banks);
+    assert!(grew.contains(&0) && grew.iter().max() > Some(&2), "{grew:?}");
+    // Nothing is left rolling once the round is over.
+    assert_eq!(g.pots, [0.0; SLOTS]);
+    assert!(!g.scene.batches.chunks(3).any(|b| b[0] == ball));
+}
+
+#[test]
+fn nothing_rolls_behind_the_title_screen() {
+    let mut g = Game::new(3);
+    for _ in 0..60 * 20 {
+        g.frame(FRAME);
+    }
+    assert_eq!((g.pots, g.banks), ([0.0; SLOTS], 0));
+    assert!(!g.sounds.iter().any(|s| Sound::GROW.contains(s) || *s == Sound::Chip));
 }

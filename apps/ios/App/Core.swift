@@ -81,6 +81,8 @@ nonisolated struct Hud: Decodable, Sendable {
     struct Me: Decodable, Sendable {
         var slot: Int, name: String, tier: Int, tierName: String, xp: Double, jam: Double, status: Int
         var score: Int, rank: Int, streak: Int, chute: Int
+        /// Goes up each time a zone pays me, by `banked` points.
+        var banks: Int, banked: Int
     }
     struct Row: Decodable, Sendable { var slot: Int, name: String, score: Int, bot: Bool, you: Bool }
     struct Zone: Decodable, Sendable { var name: String, progress: Double, state: Int, top: Int, gold: Bool }

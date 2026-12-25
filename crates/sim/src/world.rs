@@ -804,7 +804,7 @@ impl World {
         zone.found = true;
         let (by, top) = (zone.by, zone.top);
         let gold = self.gold == Some(z);
-        let value = zone.cells.len() as f64 * ZONE_VALUE * if gold { GOLD_MULTIPLIER } else { 1.0 };
+        let value = zone_value(zone.cells.len(), gold);
         let cells = zone.cells.clone();
         let total = by.iter().sum::<u32>().max(1) as f64;
         let mut shares = Vec::new();

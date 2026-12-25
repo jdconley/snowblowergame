@@ -20,6 +20,14 @@ final class Game {
     /// Why we're back at the title.
     private(set) var note = ""
     private(set) var waiting = false
+    /// My score as the board shows it. It climbs to the real one as snowballs land.
+    private(set) var shownScore = 0
+    /// Where that score is in the window.
+    @ObservationIgnored var scoreSpot = CGPoint.zero
+    /// Sends snowballs from the big one to the score, calling `land` as each arrives.
+    @ObservationIgnored var throwSnowballs: ((_ count: Int) -> Void)?
+    @ObservationIgnored private var pour: (from: Int, to: Int, left: Int)?
+    @ObservationIgnored private var banks: Int?
     var sound = UserDefaults.standard.object(forKey: "sound") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(sound, forKey: "sound")
@@ -44,6 +52,7 @@ final class Game {
     @ObservationIgnored private var hudVersion: UInt32 = 0
     @ObservationIgnored private var mapVersion: UInt32 = 0
     @ObservationIgnored private var lastNews = 0
+    @ObservationIgnored private var said = 0
     @ObservationIgnored private var emoteAt = 0.0
     @ObservationIgnored var active = true {
         didSet { audio.running = active && playing }
@@ -140,6 +149,9 @@ final class Game {
         fps = 0
         news = []
         lastNews = 0
+        shownScore = 0
+        pour = nil
+        banks = nil
         waiting = false
         oneThumb = career?.strategy != "manual"
         automatic = oneThumb
@@ -165,7 +177,10 @@ final class Game {
     func cycleStrategy() {
         guard playing, oneThumb, hud?.over == false, career?.nextStrategy != nil else { return }
         core.cycleStrategy()
+        core.frame(0)
+        refresh()
         resumeChute()
+        if let career { say(career.strategies.first { $0.id == career.strategy }?.name ?? "") }
         haptics.tick()
     }
     func resumeChute() {
@@ -225,6 +240,34 @@ final class Game {
         }
     }
 
+    private static let snowballs = 5
+
+    /// A payout pours into the score. Everything else just counts.
+    private func count(_ h: Hud) {
+        guard let me = h.me else { return }
+        let paid = banks.map { me.banks > $0 } ?? false
+        banks = me.banks
+        if h.over || h.round != hud?.round {
+            pour = nil
+        } else if paid, playing, !UIAccessibility.isReduceMotionEnabled, let throwSnowballs {
+            pour = (shownScore, me.score, Self.snowballs)
+            throwSnowballs(Self.snowballs)
+        } else if pour != nil {
+            pour?.to = me.score
+        }
+        if pour == nil, shownScore != me.score { shownScore = me.score }
+    }
+
+    func land() {
+        guard var p = pour else { return }
+        p.left -= 1
+        let share = Double(Self.snowballs - p.left) / Double(Self.snowballs)
+        withAnimation(.snappy(duration: 0.14)) {
+            shownScore = p.from + Int(Double(p.to - p.from) * share)
+        }
+        pour = p.left > 0 ? p : nil
+    }
+
     private func refresh() {
         let h: Hud
         do {
@@ -240,6 +283,7 @@ final class Game {
                 UserDefaults.standard.set(h.career.save, forKey: "career")
             }
         }
+        count(h)
         hud = h
         if h.mode == "online" {
             // Where to come back to if the line drops.
@@ -254,9 +298,20 @@ final class Game {
         #endif
         for n in fresh {
             Task {
-                try? await Task.sleep(for: .seconds(2.6))
+                try? await Task.sleep(for: .seconds(2.1))
                 news.removeAll { $0.id == n.id }
             }
+        }
+    }
+
+    /// A callout of our own. Below the core's numbers, so its next message is still new.
+    private func say(_ text: String) {
+        said -= 1
+        let id = said
+        news.append(.init(id: id, kind: .round, slot: 0, text: text))
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            news.removeAll { $0.id == id }
         }
     }
 

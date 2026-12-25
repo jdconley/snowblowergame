@@ -106,9 +106,9 @@ final class Pad: UIView {
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         base.path = UIBezierPath(ovalIn: CGRect(x: -56, y: -56, width: 112, height: 112)).cgPath
-        base.fillColor = UIColor(Color.asphalt).withAlphaComponent(0.15).cgColor
-        base.strokeColor = UIColor(Color.asphalt).withAlphaComponent(0.4).cgColor
-        base.lineWidth = 4
+        base.fillColor = nil
+        base.strokeColor = UIColor(Color.snow).withAlphaComponent(0.7).cgColor
+        base.lineWidth = 5
         // The tip stays beyond the thumb and shows the course held after lift-off.
         direction.path = UIBezierPath(points: [.init(x: 68, y: -11), .init(x: 87, y: 0),
                                               .init(x: 68, y: 11), .init(x: 72, y: 0)]).cgPath
@@ -118,7 +118,9 @@ final class Pad: UIView {
         direction.lineJoin = .round
         base.addSublayer(direction)
         knob.path = UIBezierPath(ovalIn: CGRect(x: -28, y: -28, width: 56, height: 56)).cgPath
-        knob.fillColor = UIColor(Color.asphalt).withAlphaComponent(0.8).cgColor
+        knob.fillColor = UIColor(Color.snow).cgColor
+        knob.strokeColor = UIColor(Color.asphalt).cgColor
+        knob.lineWidth = 4
         for (k, w) in wedges.enumerated() {
             // Straight ahead is at the top; the five stops fan out either side.
             let mid = CGFloat(k - 2) * .pi / 4 - .pi / 2
@@ -170,9 +172,9 @@ final class Pad: UIView {
         (dialChute, dialColour) = (game.chute, mine)
         for (k, w) in wedges.enumerated() {
             let on = k == game.chute
-            w.fillColor = on ? UIColor(Color(css: mine)).cgColor : UIColor(Color.asphalt).withAlphaComponent(0.6).cgColor
-            w.strokeColor = on ? UIColor(Color.snow).cgColor : nil
-            w.lineWidth = on ? 3 : 0
+            w.fillColor = UIColor(on ? Color(css: mine) : .snow).cgColor
+            w.strokeColor = UIColor(Color.asphalt).cgColor
+            w.lineWidth = 3
         }
     }
 
@@ -271,12 +273,14 @@ final class Marks: UIView {
     private let game: Game
     private var tags: [Int: Tag] = [:]
     private var zones: [Int: ZoneMark] = [:]
-    private let fire = FireMark()
+    private let fire = FireMark(), pot = PotMark(), arrow = ArrowMark()
+    private var flakes: [UIView] = []
 
     init(game: Game) {
         self.game = game
         super.init(frame: .zero)
-        addSubview(fire)
+        [fire, arrow, pot].forEach(addSubview)
+        game.throwSnowballs = { [weak self] in self?.throwSnowballs($0) }
         isAccessibilityElement = false
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -285,7 +289,7 @@ final class Marks: UIView {
         isHidden = !game.playing
         guard game.playing, let hud = game.hud else { return }
         let m = game.core.floats(.marks)
-        var seen = Set<Int>(), shown = Set<Int>(), lit = false
+        var seen = Set<Int>(), shown = Set<Int>(), lit = false, rolling = false, pointing = false, jammed = false
         for i in stride(from: 0, to: m.count, by: 6) {
             let id = Int(m[i + 1])
             let at = CGPoint(x: CGFloat(m[i + 2]) * bounds.width, y: CGFloat(m[i + 3]) * bounds.height)
@@ -294,17 +298,30 @@ final class Marks: UIView {
                 seen.insert(id)
                 let t = tags[id] ?? {
                     let t = Tag()
-                    addSubview(t)
+                    insertSubview(t, belowSubview: arrow)
                     tags[id] = t
                     return t
                 }()
                 t.center = at
-                t.show(name: hud.names[id], colour: hud.colors[id], you: id == hud.me?.slot,
+                t.show(name: hud.names[id], you: id == hud.me?.slot,
                        bot: hud.board.first { $0.slot == id }?.bot ?? false, jam: CGFloat(m[i + 4]), face: Int(m[i + 5]) - 1)
+                if id == hud.me?.slot { jammed = m[i + 4] > 0.05 }
+                if id == hud.me?.slot, let f = hud.focus, !f.inside, !hud.over {
+                    // Circles my machine. The label's anchor is above it, so the middle is a little below that.
+                    pointing = true
+                    let far = min(132, min(bounds.width, bounds.height) * 0.2)
+                    arrow.center = CGPoint(x: at.x + cos(f.angle) * far, y: at.y + 34 + sin(f.angle) * far)
+                    arrow.show(turn: f.angle, gold: hud.zones.contains { $0.gold && $0.name == f.name })
+                }
             case 2:
                 lit = true
                 fire.center = at
                 fire.turn = CGFloat(m[i + 4])
+            case 5:
+                rolling = true
+                pot.center = at
+                // My jam bar and the place on my snowball want the same spot. Trouble comes first.
+                pot.show(worth: Int(m[i + 4]), place: jammed ? 0 : Int(m[i + 5]))
             default:
                 shown.insert(id)
                 let z = zones[id] ?? {
@@ -315,11 +332,19 @@ final class Marks: UIView {
                 }()
                 z.center = at
                 if hud.zones.indices.contains(id) {
-                    z.show(zone: hud.zones[id], progress: CGFloat(m[i + 4]))
+                    let zone = hud.zones[id]
+                    z.show(gold: zone.gold, progress: CGFloat(m[i + 4]))
+                    // The strip below already has the zone I'm in, and none go under the standing or the map.
+                    let mine = hud.focus?.inside == true && hud.focus?.name == zone.name
+                    let top = safeAreaInsets.top + 130
+                    z.isHidden = mine || at.y < top && (at.x < 210 || at.x > bounds.width - 170)
                 }
             }
         }
-        fire.isHidden = !lit
+        // Fires pay double in the sun, which is when finding one matters.
+        fire.isHidden = !lit || !hud.sunny
+        pot.isHidden = !rolling
+        arrow.isHidden = !pointing
         for (id, t) in tags where !seen.contains(id) {
             t.removeFromSuperview()
             tags[id] = nil
@@ -329,38 +354,128 @@ final class Marks: UIView {
             zones[id] = nil
         }
     }
-}
 
-private final class Plate: UILabel {
-    override var intrinsicContentSize: CGSize {
-        let s = super.intrinsicContentSize
-        return CGSize(width: s.width + 14, height: s.height + 5)
+    /// A payout: snowballs arc from the big one to my score, landing in time with the notes.
+    private func throwSnowballs(_ count: Int) {
+        flakes.forEach { $0.removeFromSuperview() }
+        flakes = []
+        let from = pot.center, to = convert(game.scoreSpot, from: nil)
+        let colour = game.hud.flatMap { h in h.me.map { UIColor(Color(css: h.colors[$0.slot])) } }
+        for k in 0 ..< count {
+            let ball = UIView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+            ball.backgroundColor = .white
+            ball.layer.cornerRadius = 10
+            ball.layer.borderWidth = 3
+            ball.layer.borderColor = colour?.cgColor
+            ball.center = to
+            ball.alpha = 0
+            addSubview(ball)
+            flakes.append(ball)
+            let side = CGFloat(k % 2 == 0 ? -1 : 1) * CGFloat(26 + k * 9)
+            let path = UIBezierPath()
+            path.move(to: from)
+            path.addQuadCurve(to: to, controlPoint: CGPoint(x: (from.x + to.x) / 2 + side * 2, y: (from.y + to.y) / 2))
+            let fly = CAKeyframeAnimation(keyPath: "position")
+            fly.path = path.cgPath
+            let shrink = CABasicAnimation(keyPath: "transform.scale")
+            (shrink.fromValue, shrink.toValue) = (1.6, 0.6)
+            let show = CABasicAnimation(keyPath: "opacity")
+            (show.fromValue, show.toValue) = (1, 1)
+            let all = CAAnimationGroup()
+            all.animations = [fly, shrink, show]
+            all.duration = 0.42
+            all.beginTime = CACurrentMediaTime() + Double(k) * 0.075
+            all.timingFunction = CAMediaTimingFunction(controlPoints: 0.45, 0.05, 0.75, 0.6)
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self, weak ball] in
+                // A newer payout has already cleared these away and is counting its own.
+                guard let self, let ball, let at = flakes.firstIndex(of: ball) else { return }
+                flakes.remove(at: at)
+                ball.removeFromSuperview()
+                game.land()
+            }
+            ball.layer.add(all, forKey: "fly")
+            CATransaction.commit()
+        }
     }
-    override func drawText(in r: CGRect) { super.drawText(in: r.offsetBy(dx: 0, dy: 1)) }
 }
 
-private final class Tag: UIView {
-    private let name = Plate(), under = UIView(), track = UIView(), fill = UIView(), face = CAShapeLayer(), tile = UIView()
-    private var tagColour = "", kind = -1, isBot = false
+/// What my snowball is worth, on the ball, and the place it would take me to.
+private final class PotMark: UIView {
+    private let worth = PaintView(), place = PaintView()
+    private var shown = (-1, -1)
 
     init() {
         super.init(frame: .zero)
-        name.textAlignment = .center
-        name.textColor = UIColor(Color.asphalt)
-        name.backgroundColor = UIColor(Color.snow).withAlphaComponent(0.9)
-        name.layer.cornerRadius = 5
-        name.clipsToBounds = true
-        name.addSubview(under)
-        track.frame = CGRect(x: -22, y: -2, width: 44, height: 6)
+        worth.font = .sign(20, 900)
+        worth.rim = 5
+        place.font = .sign(14, 900)
+        place.rim = 4
+        place.colour = UIColor(Color.yellowSign)
+        [worth, place].forEach(addSubview)
+        isHidden = true
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func show(worth w: Int, place p: Int) {
+        guard shown != (w, p) else { return }
+        shown = (w, p)
+        worth.text = w.formatted()
+        let s = worth.intrinsicContentSize
+        worth.frame = CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height)
+        place.isHidden = p == 0
+        guard p > 0 else { return }
+        place.text = "▲ \(p.place)"
+        let t = place.intrinsicContentSize
+        place.frame = CGRect(x: -t.width / 2, y: s.height / 2 + 4, width: t.width, height: t.height)
+    }
+}
+
+/// Points at the next zone.
+private final class ArrowMark: UIView {
+    private let shape = CAShapeLayer(), rim = CAShapeLayer()
+
+    init() {
+        super.init(frame: .zero)
+        let path = UIBezierPath(points: [.init(x: -15, y: -6), .init(x: -1, y: -6), .init(x: -1, y: -16), .init(x: 17, y: 0),
+                                         .init(x: -1, y: 16), .init(x: -1, y: 6), .init(x: -15, y: 6)]).cgPath
+        for l in [rim, shape] {
+            l.path = path
+            l.lineJoin = .round
+            l.actions = ["transform": NSNull(), "fillColor": NSNull()]
+            layer.addSublayer(l)
+        }
+        rim.strokeColor = UIColor(Color.asphalt).cgColor
+        rim.lineWidth = 8
+        isHidden = true
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func show(turn: Double, gold: Bool) {
+        shape.fillColor = UIColor(gold ? Color.yellowSign : Color(hex: 0x1FC0FB)).cgColor
+        for l in [rim, shape] { l.setAffineTransform(.init(rotationAngle: turn)) }
+    }
+}
+
+private final class Tag: UIView {
+    private let name = PaintView(), track = UIView(), fill = UIView(), face = CAShapeLayer(), tile = UIView()
+    private var kind = -1
+
+    init() {
+        super.init(frame: .zero)
+        name.font = .sign(13, 900)
+        name.rim = 4
         track.backgroundColor = .white
-        track.layer.cornerRadius = 3
+        track.layer.borderColor = UIColor(Color.asphalt).cgColor
+        track.layer.borderWidth = 2
         track.clipsToBounds = true
         fill.backgroundColor = UIColor(Color.redSign)
         track.addSubview(fill)
         tile.frame = CGRect(x: -24, y: -80, width: 48, height: 48)
         tile.backgroundColor = UIColor(Color.snow)
-        tile.layer.cornerRadius = 13
-        tile.layer.cornerCurve = .continuous
+        tile.layer.cornerRadius = 24
+        tile.layer.borderColor = UIColor(Color.asphalt).cgColor
+        tile.layer.borderWidth = 3
         face.frame = CGRect(x: 8, y: 8, width: 32, height: 32)
         face.setAffineTransform(.init(scaleX: 32 / 24, y: 32 / 24))
         face.frame = CGRect(x: 8, y: 8, width: 32, height: 32)
@@ -375,20 +490,19 @@ private final class Tag: UIView {
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func show(name n: String, colour: String, you: Bool, bot: Bool, jam: CGFloat, face k: Int) {
-        if name.text != n || tagColour != colour || isBot != bot {
-            (tagColour, isBot) = (colour, bot)
+    func show(name n: String, you: Bool, bot: Bool, jam: CGFloat, face k: Int) {
+        // People get names. Bots are their colour.
+        name.isHidden = you || bot
+        if name.text != n {
             name.text = n
-            name.font = .sign(12, bot ? 600 : 800)
-            name.alpha = bot ? 0.75 : 1
             let s = name.intrinsicContentSize
             name.frame = CGRect(x: -s.width / 2, y: -8 - s.height, width: s.width, height: s.height)
-            under.frame = CGRect(x: 0, y: s.height - 3, width: s.width, height: 3)
-            under.backgroundColor = UIColor(Color(css: colour))
         }
-        name.isHidden = you
+        // Mine is the only jam meter I get, so it's the big one.
+        let size = you ? CGSize(width: 78, height: 13) : CGSize(width: 46, height: 9)
         track.isHidden = jam < 0.05
-        fill.frame = CGRect(x: 0, y: 0, width: 44 * jam, height: 6)
+        track.frame = CGRect(x: -size.width / 2, y: -3, width: size.width, height: size.height)
+        fill.frame = CGRect(x: 2, y: 2, width: (size.width - 4) * jam, height: size.height - 4)
         if k != kind {
             kind = k
             tile.isHidden = k < 0
@@ -402,46 +516,32 @@ private final class Tag: UIView {
 }
 
 private final class ZoneMark: UIView {
-    private let ring = CAShapeLayer(), back = CAShapeLayer(), name = Plate()
-    private var text = ""
+    private let ring = CAShapeLayer(), back = CAShapeLayer(), bonus = PaintView()
 
     init() {
         super.init(frame: .zero)
-        let path = UIBezierPath(arcCenter: .zero, radius: 16, startAngle: -.pi / 2, endAngle: .pi * 1.5, clockwise: true).cgPath
+        let path = UIBezierPath(arcCenter: .zero, radius: 14, startAngle: -.pi / 2, endAngle: .pi * 1.5, clockwise: true).cgPath
+        let edge = CAShapeLayer()
+        edge.path = UIBezierPath(arcCenter: .zero, radius: 20, startAngle: 0, endAngle: .pi * 2, clockwise: true).cgPath
+        edge.fillColor = UIColor(Color.asphalt).cgColor
         back.path = path
-        back.fillColor = UIColor(Color.asphalt).cgColor
-        back.strokeColor = UIColor(Color.asphalt).withAlphaComponent(0.5).cgColor
-        back.lineWidth = 7
+        back.fillColor = nil
+        back.strokeColor = UIColor(Color.snow).cgColor
         ring.path = path
         ring.fillColor = nil
-        ring.strokeColor = UIColor(Color.yellowSign).cgColor
-        ring.lineWidth = 7
-        layer.addSublayer(back)
-        layer.addSublayer(ring)
-        name.font = .sign(13, 800)
-        name.textColor = UIColor(Color.snow)
-        name.textAlignment = .center
-        name.backgroundColor = UIColor(Color.asphalt).withAlphaComponent(0.88)
-        name.layer.cornerRadius = 6
-        name.clipsToBounds = true
-        addSubview(name)
+        for l in [back, ring] { l.lineWidth = 7 }
+        for l in [edge, back, ring] { layer.addSublayer(l) }
+        bonus.font = .sign(18, 900)
+        bonus.colour = UIColor(Color.yellowSign)
+        bonus.text = "1.5×"
+        bonus.frame = CGRect(origin: CGPoint(x: 24, y: -bonus.intrinsicContentSize.height / 2), size: bonus.intrinsicContentSize)
+        addSubview(bonus)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func show(zone: Hud.Zone, progress: CGFloat) {
-        let n = zone.gold ? "★ \(zone.name)  +50%" : zone.name
-        if n != text {
-            text = n
-            name.text = n
-            name.textColor = UIColor(zone.gold ? Color.asphalt : .snow)
-            name.backgroundColor = UIColor(zone.gold ? Color.yellowSign : .asphalt)
-            ring.strokeColor = UIColor(zone.gold ? Color.yellowSign : .ice).cgColor
-            name.bounds.size = name.intrinsicContentSize
-        }
-        // Keep the bonus label on screen as the camera passes the zone.
-        let width = name.bounds.width
-        let left = center.x + width + 32 > (superview?.bounds.width ?? 0)
-        name.center = CGPoint(x: (left ? -1 : 1) * (26 + width / 2), y: 0)
+    func show(gold: Bool, progress: CGFloat) {
+        bonus.isHidden = !gold
+        ring.strokeColor = UIColor(gold ? Color.yellowSign : Color(hex: 0x1FC0FB)).cgColor
         ring.strokeEnd = progress
     }
 }
@@ -452,8 +552,8 @@ private final class FireMark: UIView {
 
     init() {
         super.init(frame: .zero)
-        arrow.path = UIBezierPath(points: [.init(x: 22, y: -8), .init(x: 31, y: 0), .init(x: 22, y: 8)]).cgPath
-        arrow.fillColor = UIColor(Color.orangeSign).cgColor
+        arrow.path = UIBezierPath(points: [.init(x: 23, y: -9), .init(x: 33, y: 0), .init(x: 23, y: 9)]).cgPath
+        arrow.fillColor = UIColor(Color.asphalt).cgColor
         arrow.actions = ["transform": NSNull()]
         layer.addSublayer(arrow)
         let icon = UIImageView(image: UIImage(systemName: "flame.fill"))
@@ -462,6 +562,8 @@ private final class FireMark: UIView {
         icon.backgroundColor = UIColor(Color.orangeSign)
         icon.frame = CGRect(x: -20, y: -20, width: 40, height: 40)
         icon.layer.cornerRadius = 20
+        icon.layer.borderColor = UIColor(Color.asphalt).cgColor
+        icon.layer.borderWidth = 3
         addSubview(icon)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }

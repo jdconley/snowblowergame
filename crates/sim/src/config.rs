@@ -90,6 +90,12 @@ pub fn gold_zone(round: u32, done: &[bool]) -> Option<usize> {
 }
 
 pub const GOLD_MULTIPLIER: f64 = 1.5;
+
+/// What a zone of this many cells pays its players between them. The client counts up to it too.
+pub fn zone_value(cells: usize, gold: bool) -> f64 {
+    cells as f64 * ZONE_VALUE * if gold { GOLD_MULTIPLIER } else { 1.0 }
+}
+
 pub const SUNNY_FIRE_MULTIPLIER: f64 = 2.0;
 
 pub const FIRE_RADIUS: f64 = 3.0;

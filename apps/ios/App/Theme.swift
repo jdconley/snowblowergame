@@ -35,16 +35,6 @@ extension Font {
 }
 
 extension View {
-    /// A sign: coloured sheet, with a line just inside the edge.
-    func sign(_ plate: Color, line: Color, radius: CGFloat = 14) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: radius, style: .continuous).fill(plate)
-                .overlay {
-                    RoundedRectangle(cornerRadius: radius - 4, style: .continuous).strokeBorder(line, lineWidth: 3).padding(4)
-                }
-                .shadow(color: Color(hex: 0x1B2A44).opacity(0.25), radius: 14, y: 8)
-        }
-    }
     func panel(_ radius: CGFloat = 12) -> some View {
         background(Color.asphalt.opacity(0.88), in: .rect(cornerRadius: radius, style: .continuous))
             .foregroundStyle(Color.snow)

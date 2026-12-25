@@ -5,6 +5,7 @@ use crate::fx::{Bit, Fx};
 use crate::game::{Game, Mode};
 use crate::math::{self, M4};
 use crate::net::Unit;
+use crate::pot;
 use crate::snow::Snow;
 use snowblower_sim::config::*;
 use snowblower_sim::drive::{Body, cell_at, wrap};
@@ -43,6 +44,8 @@ const M_FIRE: f32 = 2.0;
 const M_ZONE: f32 = 3.0;
 /// Only for shells that call `sb_mouse`.
 const M_HEADING: f32 = 4.0;
+/// My snowball: what it's worth, and the place paying out would take me to, or 0.
+const M_POT: f32 = 5.0;
 
 pub fn rgb(c: u32) -> [f32; 3] {
     [(c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0]
@@ -81,6 +84,21 @@ struct Look {
     flash: f32,
 }
 
+/// The points I haven't banked, rolling along behind me.
+#[derive(Clone, Copy, Default)]
+struct Ball {
+    at: [f32; 3],
+    /// Where it trails, as a heading from the machine.
+    side: f32,
+    roll: f32,
+    /// Points, easing to the real number.
+    shown: f32,
+    radius: f32,
+    /// Swell on reaching a size, 1 down to 0.
+    pulse: f32,
+    placed: bool,
+}
+
 pub struct Scene {
     pub snow: Snow,
     pub fx: Fx,
@@ -101,6 +119,7 @@ pub struct Scene {
     leader: Option<u8>,
     vp: M4,
     look: [Look; SLOTS],
+    ball: Ball,
     props: Vec<Instance>,
     pub uniforms: Vec<f32>,
     pub instances: Vec<f32>,
@@ -144,6 +163,7 @@ impl Scene {
             leader: None,
             vp: [0.0; 16],
             look: [Look::default(); SLOTS],
+            ball: Ball::default(),
             props: Vec::new(),
             uniforms: Vec::new(),
             instances: Vec::new(),
@@ -161,6 +181,7 @@ impl Scene {
         self.fx.clear();
         self.placed = false;
         self.look.fill(Look::default());
+        self.ball = Ball::default();
         self.mini_at = 0.0;
         self.pop = [0.0; SLOTS];
         self.props.clear();
@@ -226,6 +247,78 @@ impl Scene {
                 });
             }
         }
+    }
+
+    /// The snowball reaching its next size.
+    pub fn swell(&mut self) {
+        self.ball.pulse = 1.0;
+    }
+
+    /// A zone paid: that much of the snowball goes up in stars, bigger for a bigger payout.
+    pub fn bank(&mut self, points: f32, colour: u32) {
+        let b = self.ball;
+        let p = [b.at[0], b.at[1] + b.radius, b.at[2]];
+        self.scatter(p, 14 + pot::step(points) as usize * 7, 6.0, [rgb(colour), [1.0, 0.77, 0.1], [1.0; 3]], true);
+        self.ball.shown = (b.shown - points).max(0.0);
+        self.ball.pulse = 1.0;
+    }
+
+    /// A rival's snow knocked some off.
+    pub fn chip(&mut self) {
+        let b = self.ball;
+        self.scatter([b.at[0], b.at[1] + b.radius, b.at[2]], 12, 3.2, [[0.97, 0.98, 1.0]; 3], false);
+    }
+
+    /// The round ended first. Plain snow, no stars.
+    pub fn crumble(&mut self) {
+        let b = std::mem::take(&mut self.ball);
+        if b.radius > 0.0 {
+            self.scatter([b.at[0], b.at[1] + b.radius, b.at[2]], 26, 3.6, [[0.97, 0.98, 1.0]; 3], false);
+        }
+    }
+
+    fn scatter(&mut self, p: [f32; 3], n: usize, speed: f32, colours: [[f32; 3]; 3], star: bool) {
+        for k in 0..n {
+            let a = k as f32 / n as f32 * std::f32::consts::TAU;
+            let out = speed * self.fx.r(0.4, 1.0);
+            let v = [a.cos() * out, speed * self.fx.r(0.5, 1.3), a.sin() * out];
+            let life = self.fx.r(0.45, 0.85);
+            let size = self.fx.r(0.16, 0.36);
+            let c = colours[k % 3];
+            self.fx.add(Bit { p, v, g: 12.0, drag: 1.4, life, size, grow: 0.4, c, a: 1.0, star, ..Bit::default() });
+        }
+    }
+
+    /// Rolls my snowball along behind machine `b`, swinging wide on turns like a trailer.
+    fn pull(&mut self, g: &Game, b: &Body, tier: &Tier, dt: f32) -> Option<Instance> {
+        let slot = g.you as usize % SLOTS;
+        let ball = &mut self.ball;
+        ball.shown += (g.pots[slot] - ball.shown) * (1.0 - (-dt * 7.0).exp());
+        ball.pulse = (ball.pulse - dt * 3.2).max(0.0);
+        ball.radius = pot::radius(ball.shown);
+        let behind = b.h + std::f64::consts::PI;
+        if !ball.placed {
+            (ball.side, ball.placed) = (behind as f32, true);
+        }
+        ball.side += wrap(behind - ball.side as f64) as f32 * (1.0 - (-dt * 5.0).exp());
+        if ball.radius <= 0.0 {
+            return None;
+        }
+        let gap = tier.radius as f32 + 0.3 + ball.radius;
+        let (sin, cos) = ball.side.sin_cos();
+        let (x, z) = (b.x as f32 + cos * gap, b.y as f32 + sin * gap);
+        let lift = cell_at(x as f64, z as f64).map_or(0.0, |i| self.snow.depth(i) * PILE);
+        ball.at = [x, lift, z];
+        ball.roll = (ball.roll + b.v as f32 * dt / ball.radius) % std::f32::consts::TAU;
+        let size = ball.radius * (1.0 + 0.2 * (ball.pulse * std::f32::consts::PI).sin());
+        let model = crate::mesh::NAMES.iter().position(|m| *m == "snowball")?;
+        let mut i = Instance::marker(model, ball.at, ball.side + std::f32::consts::PI, size);
+        // Its patches are the colour of the ground that earned it, whatever the machine's paint.
+        i.f[8..11].copy_from_slice(&rgb(g.rules.colors[slot]));
+        i.f[11] = ball.roll;
+        i.f[12] = ball.pulse * 0.35;
+        i.f[19] = 1.0;
+        Some(i)
     }
 
     /// The compass heading of a direction on screen, undoing the camera's tilt.
@@ -468,6 +561,9 @@ impl Scene {
                 let mut ring = Instance::marker(aim, [ax as f32, h + 0.14, az as f32], self.time * 0.6, k);
                 ring.f[8..11].copy_from_slice(&c);
                 list.push(ring);
+            }
+            if mine && g.mode != Mode::Watch && !g.snap.over {
+                list.extend(self.pull(g, b, t, dt));
             }
             if mine {
                 let top = t.speed as f32 * 1.15;
@@ -733,6 +829,14 @@ impl Scene {
             let (x, y) = self.on_screen([(b.x + cos * out) as f32, 0.0, (b.y + sin * out) as f32]);
             let turn = (sin as f32 * TILT.sin()).atan2(cos as f32);
             self.marks.extend([M_HEADING, u.slot as f32, x, y, turn, 0.0]);
+        }
+        if self.ball.radius > 0.0 && g.mode != Mode::Watch && !g.snap.over {
+            let [x, y, z] = self.ball.at;
+            let (x, y) = self.on_screen([x, y + self.ball.radius, z]);
+            if inside(x, y) {
+                let worth = g.pots[g.you as usize % SLOTS].round();
+                self.marks.extend([M_POT, g.you as f32, x, y, worth, g.climb().unwrap_or(0) as f32]);
+            }
         }
         // The nearest fire, pinned to the edge of the screen when it's out of sight.
         let away = |p: &snowblower_sim::maps::Point| (p.x as f32 - self.at[0]).hypot(p.y as f32 - self.at[1]);

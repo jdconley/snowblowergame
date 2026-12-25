@@ -214,7 +214,7 @@ export class Lobby {
         " At level 2, tap the strategy button during play to switch. Unlock Manual in the Garage at level 3."),
       tip("steer", "Drive through snow", touch ? "Aim near straight up, down, left or right to line up a pass. Lift to hold that course."
         : "Steer with WASD, arrow keys or the mouse. Your machine moves and clears snow automatically."),
-      tip("zone", "Clear the most territory", "Sweep back and forth inside outlines. Each player scores their share at 95% clear. The final patch gets a bonus."),
+      tip("zone", "Clear the most territory", "Sweep back and forth inside outlines. The snowball behind you shows what your ground is worth. It pours into your score when the zone is 95% clear, and the final patch gets a bonus."),
       tip("flag", "Steal a patch", "Cover a rival’s tracks, then plow the fresh snow within about six seconds. If it melts first, the rival keeps the patch."),
       tip("invite", "Chain zones", "Help finish another zone within 20 seconds for 10 extra career XP. Each link restarts the clock."),
       tip("angry", "Jam rivals", "Spray rivals to stall them. Keep spraying a stalled rival to bury them."),
