@@ -1,15 +1,15 @@
 No account or sign-in is needed. There are no purchases and no ads.
 
 HOW TO PLAY
-1. Open the app and tap PLAY ONLINE, or Offline to play against bots with no internet.
+1. Open the app and tap Play online, or Play offline to play against bots with no internet.
 2. Drag anywhere to steer. The machine drives itself, clears the snow it runs over and aims its own chute.
 3. Follow the arrow to an outlined zone and sweep back and forth until it's clear. Most points when the snow runs out wins. A round is about two and a half minutes, and the next one starts by itself.
 
 ONLINE PLAY
-Online games run on our own server and work without other people: bots fill the empty machines, and they are marked "bot" on the leaderboard. There is no chat and no user-generated content. Player names are two words from a fixed list, picked with the dice button and never typed. Players can send one of a few preset cartoon faces.
+Online games run on our own server and work without other people: bots fill the empty machines, and they are marked "bot" in the standings, behind the three-dot menu button by the map at the top right. There is no chat and no user-generated content. Player names are two words from a fixed list, picked with the dice button and never typed. Players can send one of a few preset cartoon faces.
 
 INVITES
-The share button in an online game sends a link to the same game. It opens in a web browser, so a friend without the app can join.
+Invite, behind the same menu button in an online game, sends a link to the same game. It opens in a web browser, so a friend without the app can join.
 
 TO SEE EVERYTHING QUICKLY
 Finishing one or two rounds unlocks the chute strategies in the Garage. Manual aim unlocks at level 3.

@@ -1,11 +1,12 @@
 # App Store listing
 
-What the [App Store page for Plowdown](https://apps.apple.com/app/id6849408307) says and shows, as entered in App Store Connect for 1.0.
+What the [App Store page for Plowdown](https://apps.apple.com/app/id6849408307) says and shows, as entered in App Store Connect for 1.0.1.
 
 | File | Where it goes | Limit |
 | --- | --- | --- |
 | `promo.txt` | Promotional Text (can change any time without a new version) | 170 characters |
 | `description.txt` | Description | 4,000 characters |
+| `whats-new.txt` | What's New in This Version | 4,000 characters |
 | `keywords.txt` | Keywords. Don't repeat words from the name or subtitle; Apple already searches those | 100 characters |
 | `review-notes.txt` | Notes for App Review | 4,000 characters |
 | `iphone/` | iPhone screenshots, 2622 × 1206 | 10 |
