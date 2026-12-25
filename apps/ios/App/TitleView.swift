@@ -58,6 +58,8 @@ struct TitleView: View {
                         .padding(.top, 22).padding(.bottom, plan.short ? 4 : 12)
                         .padding(.leading, plan.wide && !plan.short ? 34 : 12).padding(.trailing, 14)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: plan.wide ? .leading : .center)
+                        // Without this a board that scrolls shows its contents in place before the board slides in.
+                        .geometryGroup()
                         .transition(.move(edge: .leading))
                 }
             }

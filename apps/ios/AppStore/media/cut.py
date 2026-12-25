@@ -6,7 +6,7 @@ import subprocess as sp,sys,os
 T,P,TITLE,OUT,W,H,SZ=sys.argv[1:8]; W,H=int(W),int(H); D=os.environ['TOOLS']; HERE=os.path.dirname(os.path.abspath(__file__))
 C=[('82',66.7,69.7,'CLEAR|SNOW'),('61',0.35,2.35,'START WITH|A SHOVEL'),('61',29.9,32.9,'FINISH|THE ZONE'),
    ('61',48.0,50.5,'UPGRADE|YOUR RIDE'),('82',50.2,52.7,'JAM|A RIVAL'),('82',107.5,110.5,'THEN|BURY THEM'),
-   ('61',87.8,90.8,'GO BIG'),('82',137.7,141.7,'FEED|THE FIRE'),('82',155.4,158.4,'OWN|THE BLOCK')]
+   ('61',87.8,90.8,'GO BIG'),('82',137.7,141.7,'FEED|THE FIRE'),('82',155.4,158.4,'WIN IT|ALL')]
 END=2.5 # every cut lands on a beat of music.swift
 def slate(f):
     b=sp.run(['ffmpeg','-v','error','-t','14','-i',f,'-vf','fps=60,crop=80:80:iw/2:ih/2,scale=1:1,format=rgb24','-f','rawvideo','-'],capture_output=True).stdout

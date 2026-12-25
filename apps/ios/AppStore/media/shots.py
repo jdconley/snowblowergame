@@ -16,6 +16,7 @@ for i,(n,k,s,t) in enumerate(X,1):
     else: a+=['-i',s]
     cr=f"crop={os.environ['CROP']}," if k and os.environ.get('CROP') else ''; f=f'[0:v]{fl}{cr}scale={W}:{H}:flags=lanczos,setsar=1'
     if t: a+=['-i',f'{c}/{n}.png']; f+='[b];[b][1:v]overlay=0:0'
+    if os.path.exists(f'{OUT}/tmp.png'): os.remove(f'{OUT}/tmp.png') # past the end of a take, ffmpeg writes nothing and says nothing
     sp.run(a+['-frames:v','1','-filter_complex',f+',format=rgb24','-c:v','png',f'{OUT}/tmp.png'],check=True)
     sp.run(['magick',f'{OUT}/tmp.png','-alpha','off','-sampling-factor','4:4:4','-quality','93',f'{OUT}/{i}-{n}.jpg'],check=True)
 os.remove(f'{OUT}/tmp.png')
