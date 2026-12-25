@@ -88,8 +88,8 @@ Menus are built from the same few parts, so they read as the same place.
 
 - **Title:** the picture fills the screen and nothing sits in a card. Play online is a plowed path
   running in from the left edge; it finishes plowing when you point at it or press it, and plows
-  slowly while connecting. The other rows are a trail sign and lettering, stepped along the
-  wordmark's slant. Pressing or focusing one plows a path under it.
+  slowly while connecting. The other rows are a trail sign and lettering. The wordmark's foot and
+  every row share one left edge. Pressing or focusing a row plows a path under it.
 - **Your name and level** sit over the bear, where names float in play. The dice picks another name.
 - **Garage, Missions, How to play and the results** are one flat, snow-white board that takes the
   menu's place, its title painted across the top edge. Nothing is dimmed or blurred, and nothing

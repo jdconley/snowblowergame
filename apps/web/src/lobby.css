@@ -93,11 +93,11 @@
   transform: translateY(-51%);
   padding-left: var(--edge);
 }
-.menu h1 { font-size: 1em; width: 35em; max-width: 44vw; margin: 0 0 0.6em -1.2em; animation: pop .38s var(--ease) }
-.menu img { display: block; width: 100% }
+.menu h1 { font-size: 1em; width: 35em; max-width: 44vw; margin: 0 0 0.6em; animation: pop .38s var(--ease) }
+/* The picture has a sliver of nothing on its left: this puts the wordmark's foot in line with the rows. */
+.menu img { display: block; width: 100%; margin-left: -1.5% }
 .slogan { font-size: 1.15em; margin-bottom: 1.7em }
 .items { display: grid; justify-items: start }
-/* Each row starts a little further left than the last, along the wordmark's slant. */
 .item {
   position: relative;
   display: flex;
@@ -105,7 +105,6 @@
   gap: 0.5em;
   min-height: max(44px, 2em);
   padding: 0 1em 0 0;
-  margin-left: calc((3 - var(--i)) * 0.42em);
   font-size: 1.95em;
   text-align: left;
   animation: arrive 0.32s calc(var(--i) * 45ms) var(--ease) backwards;

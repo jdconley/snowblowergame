@@ -200,13 +200,14 @@ struct TitleView: View {
         return VStack(alignment: .leading, spacing: 0) {
             Image(uiImage: UIImage(named: "Wordmark.png") ?? UIImage()).resizable().scaledToFit()
                 .frame(width: logo(plan, s)).accessibilityLabel("Plowdown")
-                .padding(.leading, plan.wide ? -k * 1.2 : 0)
+                // The picture has a sliver of nothing on its left: this puts the wordmark's foot in line with the rows.
+                .padding(.leading, -logo(plan, s) * 0.015)
             if !plan.wide { Spacer(minLength: 0) }
             if plan.wide, !plan.short {
                 Painted("Clear zones. Bury rivals. Take the crown.", k * 1.15).padding(.top, k * 0.6).padding(.bottom, k * 1.7)
             }
             VStack(alignment: .leading, spacing: 0) {
-                play(k).modifier(Arrive(row: 0, k: k, on: arrived || calm))
+                play(k).modifier(Arrive(row: 0, on: arrived || calm))
                 row(1, k, "Play offline", .init(.circle, "person.fill", 0), game.solo)
                 row(2, k, "Garage", .init(.square, "wrench.and.screwdriver.fill", 0), fresh: fresh) { open(.garage) }
                     .disabled(busy)
@@ -263,7 +264,7 @@ struct TitleView: View {
         }
         .buttonStyle(Row())
         .accessibilityLabel(title)
-        .modifier(Arrive(row: i, k: k, on: arrived || calm))
+        .modifier(Arrive(row: i, on: arrived || calm))
     }
 
     /// The path is plowed in under the row you're pressing.
@@ -277,12 +278,11 @@ struct TitleView: View {
         }
     }
 
-    /// Each row starts a little further left than the last, along the wordmark's slant.
+    /// Rows slide in one after another.
     private struct Arrive: ViewModifier {
-        var row: Int, k: CGFloat, on: Bool
+        var row: Int, on: Bool
         func body(content: Content) -> some View {
-            content.padding(.leading, CGFloat(3 - row) * (row == 0 ? 0 : k * 0.8))
-                .offset(x: on ? 0 : -500)
+            content.offset(x: on ? 0 : -500)
                 .animation(.snappy(duration: 0.32, extraBounce: 0.1).delay(Double(row) * 0.045), value: on)
         }
     }
