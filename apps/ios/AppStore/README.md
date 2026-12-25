@@ -26,7 +26,7 @@ Apple doesn't allow prices in the name, subtitle, screenshots or previews, so "f
 The app plays itself for the camera. In a debug build, `-demo solo -seed 82` is a win on The Courtyards and `-seed 61` a
 win on MegaMart, the same way every time as long as the simulator has no saved career. The tools are in `media/`:
 
-1. `record.sh <simulator> <dir> p82 82 160` and `... p61 61 126` film both rounds on an iPhone 17 Pro held sideways.
+1. `record.sh <simulator> <dir> p82 82 175` and `... p61 61 135` film both rounds on an iPhone 17 or 18 Pro held sideways.
    Use `t82` and `t61` on a 13" iPad.
 2. `make.sh <dir>` cuts both previews (28.5 seconds, on the beat of the music in `music.swift`) and the screenshots.
 3. `upload.py shots APP_IPHONE_61 iphone/*.jpg`, `upload.py preview IPHONE_61 <dir>/preview-iphone.mp4 00:00:02:00`, and
