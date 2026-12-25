@@ -294,11 +294,11 @@ button:focus-visible {
   place-items: center;
   width: 44px;
   height: 44px;
-  color: var(--snow);
   transition: transform 0.1s var(--ease);
 }
 .more:active, .tool:active { transform: scale(0.88) }
 .more {
+  color: var(--snow);
   position: absolute;
   right: calc(var(--r) + 116px * var(--u) + 8px);
   top: calc(var(--t) - 6px);
