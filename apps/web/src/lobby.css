@@ -1,15 +1,39 @@
+/* The lobby, in the same hand as the HUD (style.css): lettering painted on the scene, ski trail signs and strips of
+   snow being plowed. Anything with more to read is one flat board from the race hut, with nothing boxed inside it. */
 .title {
-  --navy: #082450;
-  --rim: 3px solid var(--navy);
-  --gap: clamp(11px, 1.85vh, 20px);
+  /* Everything here is sized from this. */
+  font-size: clamp(12px, min(1.25vw, 2.1vh), 24px);
+  --u: 1.1;
+  --edge: max(4.2vw, env(safe-area-inset-left));
+  /* Where the 16:9 picture sits: its width, and which part of it shows when the screen crops it. */
+  --art: max(100cqw, 177.78cqh);
+  --x: 0.5;
+  --y: 0.3;
+  container-type: size;
   position: absolute;
   inset: 0;
-  background: #1880e9 url(/resort.webp) center 30% / cover no-repeat;
   display: none;
-  overflow: hidden;
-  color: var(--navy);
+  overflow: clip;
+  background: #1880e9;
+  font-weight: 900;
+  color: var(--snow);
 }
 .title.on { display: block }
+.title button { font-weight: 900; touch-action: manipulation }
+.title button:disabled { cursor: default }
+.art {
+  position: absolute;
+  width: var(--art);
+  aspect-ratio: 16 / 9;
+  left: calc((100cqw - var(--art)) * var(--x));
+  top: calc((100cqh - var(--art) * 0.5625) * var(--y));
+}
+.art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(/resort.webp) center / cover;
+}
 .weather, .weather::before {
   position: absolute;
   inset: -320px 0 0;
@@ -24,276 +48,243 @@
 }
 .weather::before { content: ""; animation-duration: 17s; background-size: 470px 320px; filter: blur(1px) }
 @keyframes drift { to { transform: translateY(320px) } }
-.menu {
+
+/* Lettering with a rim, as in play. */
+.item, .who, .slogan, .note, .hut > h2, .results > h2 {
+  paint-order: stroke;
+  -webkit-text-stroke: max(4px, 0.17em) var(--asphalt);
+  stroke-linejoin: round;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* My name over my machine, where names go in play. */
+.who {
   position: absolute;
-  left: 25%;
-  top: 49%;
-  transform: translate(-50%,-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: min(41vw, 66vh, 630px);
-}
-.menu h1 {
-  width: 100%;
-  filter: drop-shadow(0 8px 0 #103f7e38);
-  animation: pop .38s var(--ease);
-}
-.menu img { display: block; width: 100% }
-.slogan {
-  font-weight: 900;
-  font-size: clamp(15px, min(1.5vw, 2.5vh), 24px);
-  letter-spacing: -.025em;
-  text-align: center;
-  margin: .65em 0 1.45em;
-  color: #fff;
-  text-shadow: 0 2px 1px #072350, 0 1px 7px #043474;
-}
-.controls {
-  width: min(100%, clamp(316px, 25.6vw, 410px));
+  left: 66.6%;
+  bottom: 87.5%;
+  transform: translateX(-50%);
   display: grid;
-  gap: var(--gap);
+  justify-items: center;
 }
+.who .row { gap: 0.1em }
+.who .name { font-size: 1.6em }
+.who .tool { margin: -8px -44px -8px 0 }
+.who .tool:active .icon { transform: rotate(90deg) }
+.who .icon { width: max(28px, 1.75em); height: max(28px, 1.75em); transform: rotate(10deg); transition: transform 0.15s var(--ease) }
+.rank-up { display: flex; align-items: center; gap: 0.7em; margin-top: 0.3em; color: var(--yellow) }
+.rank-up .strip { width: 7em }
+
 .options {
   position: absolute;
-  right: max(22px, env(safe-area-inset-right));
-  top: max(22px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  top: max(14px, env(safe-area-inset-top));
   display: flex;
-  gap: 10px;
-  z-index: 1;
+  gap: 4px;
 }
-.title button {
-  transition: transform .15s var(--ease), filter .12s;
-  font-weight: 900;
-  touch-action: manipulation;
-}
-.title button:focus-visible { outline: 3px solid white; box-shadow: 0 0 0 8px #103875 }
-@media (hover:hover) {
-  .title button:enabled:hover { transform: translateY(-2px); filter: brightness(1.075) }
-}
-.title button:enabled:active { transform: translateY(2px) scale(.98) }
-.title button:disabled { cursor: default }
-.plate, .go, .offline, .chip, .options .tool {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  border: var(--rim);
-  border-radius: 16px;
-  background: linear-gradient(white 40%,#def2ff);
-  box-shadow: inset 0 -3px #b6d8f4, 0 3px var(--navy), 0 8px 8px #06307433;
-  height: clamp(46px, 5.8vh, 56px);
-  font-size: clamp(16px, 1.33vw, 19px);
-  padding: 2px 16px 0;
-}
-.options .tool { width: clamp(46px,5.8vh,56px); padding: 0 }
-.plate {
-  padding: 0 5px 0 11px;
-  height: clamp(52px, 7.2vh, 68px);
-  font-size: clamp(18px,1.55vw,24px);
-  font-weight: 900;
-  box-shadow: inset 0 3px 0 #d1e4f5, 0 3px var(--navy);
-  background: #fff;
-  margin-bottom: 3px;
-}
-.plate .name {
-  flex: 1;
-  min-width: 0;
-  text-align: center;
-  letter-spacing: -.04em;
-  font-size: min(1em,4.9vw);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.plate .tool { color: #215594; transform: rotate(10deg) }
-.plate .tool .icon { width: 28px; height: 28px }
-.level {
-  font-size: 14px;
-  white-space: nowrap;
-  padding: 6px 9px 4px;
-  background: #c9eeff;
-  color: #064282;
-  border-radius: 9px;
-  text-transform: uppercase;
-}
-.go {
-  text-transform: uppercase;
-  font-size: clamp(24px,min(2.3vw,4vh),35px);
-  letter-spacing: -.03em;
-  height: clamp(64px,9.7vh,94px);
-  border-radius: 18px;
-  background: linear-gradient(#ffe768, #ffd323 50%, #ffc015 51%, #ffbf07);
-  box-shadow: inset 0 4px #fff4a2, inset 0 -6px #f88a0d, 0 5px var(--navy), 0 10px 10px #06307433;
-}
-.go .icon { fill: currentColor; width: .84em; height: .84em; margin: -3px 3px 0 0 }
-.go:disabled { filter: grayscale(.35) }
-.offline {
-  font-size: clamp(18px,1.5vw,23px);
-  height: clamp(48px,6.7vh,64px);
-  color: white;
-  background: linear-gradient(#2b92fb,#1167dc);
-  box-shadow: inset 0 3px #61bcff, inset 0 -4px #0b50b9, 0 4px var(--navy), 0 8px 8px #06307433;
-}
-.shortcuts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
-.shortcuts button { padding-inline: 6px }
-.offline .icon,.chip .icon { margin-top: -2px }
-.new { position: relative }
-.new::after {
+.options .tool { width: max(48px, 3em); height: max(48px, 3em) }
+.options .icon { width: max(30px, 1.9em); height: max(30px, 1.9em) }
+.title .tool:focus-visible { outline: 0; color: var(--yellow) }
+
+.menu {
   position: absolute;
-  content: "";
-  top: -6px; right: -4px;
-  width: 12px; height: 12px;
-  background: #ff4232;
-  border-radius: 50%;
-  border: 2px solid white;
+  left: 0;
+  top: 50%;
+  transform: translateY(-51%);
+  padding-left: var(--edge);
 }
-.note:empty { display: none }
-.note {
-  background: #982941;
-  padding: 9px;
-  text-align: center;
-  color: white;
-  border-radius: 12px;
-}
-.sheet {
-  margin: auto;
-  width: min(510px,94vw);
-  max-height: 92dvh;
-  touch-action: pan-y;
-  padding: 0;
-  border-radius: 24px;
-  border: 4px solid var(--navy);
-  color: var(--navy);
-  background: #eef8ff;
-  box-shadow: 0 6px var(--navy), 0 18px 50px #05235044;
-}
-.sheet[open] { animation: pop .23s var(--ease) }
-.sheet::backdrop { background: #08254caa; backdrop-filter: blur(6px) }
-.sheet header {
-  color: white;
-  background: var(--navy);
-  padding: 8px 12px 10px 22px;
-  text-transform: uppercase;
-  position: sticky;
-  top: 0;
-  z-index: 1;
-}
-.sheet h2 { font-size: 28px; font-weight: 900; transform: skew(-10deg); padding-top: 4px }
-.sheet header button { background: #ffffff24 }
-.sheet .content { display: grid; gap: 16px; padding: clamp(14px,4vw,24px) }
-.sheet strong { display: block; font-weight: 900; font-size: 19px }
-.sheet p { color: #2e5077; line-height: 1.4; text-wrap: pretty }
-.strategies { display: grid; gap: 8px }
-.strategy {
-  display: grid;
-  grid-template-columns: 28px 1fr 44px;
-  align-items: center;
-  gap: 8px;
-  text-align: left;
-  background: white;
-  border: 2px solid #bedbef;
-  border-radius: 14px;
-  padding: 10px 12px;
-}
-.strategy[aria-pressed=true] { border-color: #0678dd; background: #d2f0ff; box-shadow: 0 2px #0678dd }
-.strategy > svg { color: #075ab3; width: 26px; height: 26px }
-.strategy span, .strategies p { font-size: 14px; font-weight: 600; color: #2e5077 }
-.strategy small { display: grid; justify-items: center; color: #075ab3; gap: 3px; font-weight: 900 }
-.strategy:disabled { background: #dfebf6; cursor: default }
-.strategy:disabled small svg { width: 16px; height: 16px }
-.tip { display: flex; gap: 14px }
-.tip .icon {
-  background: #caeaff;
-  color: #075ab3;
-  flex: none;
-  width: 42px;
-  height: 42px;
-  padding: 8px;
-  border-radius: 12px;
-}
-.sheet .go { font-size: 18px; height: 52px; margin-bottom: 5px }
-.sheet .links { display: flex; justify-content: center; gap: 24px; font-weight: 800 }
-.sheet .links a { color: #0b5fc0 }
-.skins { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px }
-.skin {
-  background: #fff;
-  padding: 5px 4px 11px;
-  border: 2px solid #bedbef;
-  border-radius: 14px;
-}
-.skin[aria-pressed=true] { border-color: #0678dd; background: #d2f0ff; box-shadow: 0 2px #0678dd }
-.skin > svg { width: 92%; max-height: 78px; margin: 0 auto 4px; display: block }
-.skin strong { font-size: 16px; letter-spacing: -.03em }
-.skin small { display: flex; gap: 4px; justify-content: center; color: #1264a9; align-items: center }
-.skin small svg { width: 14px; height: 14px }
-.skin:disabled { background: #dfebf6 }
-.skin:disabled small { color: #385471 }
-.sheet .bar { background: #bdd7ef; color: #167bef; margin: 7px 0; height: 10px; flex: 1 }
-.stats {
+.menu h1 { font-size: 1em; width: 35em; max-width: 44vw; margin: 0 0 0.6em -1.2em; animation: pop .38s var(--ease) }
+.menu img { display: block; width: 100% }
+.slogan { font-size: 1.15em; margin-bottom: 1.7em }
+.items { display: grid; justify-items: start }
+/* Each row starts a little further left than the last, along the wordmark's slant. */
+.item {
+  position: relative;
   display: flex;
-  justify-content: space-evenly;
-  background: var(--navy);
-  padding: 14px 0;
-  text-align: center;
-  color: #c5e8ff;
-  border-radius: 14px;
+  align-items: center;
+  gap: 0.5em;
+  min-height: max(44px, 2em);
+  padding: 0 1em 0 0;
+  margin-left: calc((3 - var(--i)) * 0.42em);
+  font-size: 1.95em;
+  text-align: left;
+  animation: arrive 0.32s calc(var(--i) * 45ms) var(--ease) backwards;
 }
-.stats strong { color: white; font-size: 23px }
-.job b { color: #075ab3; white-space: nowrap }
-@media (max-aspect-ratio: 1.45) {
-  .title { background-position: 58% center }
-  .menu { left: 26%; width: 44vw }
+@keyframes arrive { from { transform: translateX(-60vw) } }
+.item:active:enabled { scale: 0.97 }
+.item > :not(.path) { position: relative }
+/* A path plowed in from the edge of the screen. It marks the row you're on, and it's always there for Play. */
+.path {
+  position: absolute;
+  inset: 0.16em 0 0.16em -70vw;
+  overflow: clip;
+  border: 0.12em solid var(--asphalt);
+  transform: skewX(-24deg);
+  background: var(--snow);
+  opacity: 0;
 }
-@media (min-aspect-ratio: 2.1) {
-  .title { background-position: center 22% }
+.path::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--paint, var(--yellow));
+  border-right: 0.12em solid var(--asphalt);
+  transform: translateX(-60%);
+  transition: transform 0.18s ease-out;
+}
+.item:focus-visible { outline: 0 }
+.item:focus-visible .path { opacity: 1 }
+.item:focus-visible .path::before { transform: none }
+@media (hover: hover) {
+  .item:enabled:hover .path { opacity: 1 }
+  .item:enabled:hover .path::before { transform: none }
+}
+.item:active:enabled .path { opacity: 1 }
+.item:active:enabled .path::before { transform: none; transition: none }
+.go { font-size: 3.1em; min-height: 1.7em; padding-right: 0.95em; margin: 0 0 0.16em; letter-spacing: -0.02em }
+.go .path { opacity: 1; inset-block: 0.1em; border-width: 0.09em }
+.go .path::before { border-width: 0.09em; transform: translateX(-0.62em); animation: plow 0.7s 0.15s cubic-bezier(.3,.7,.3,1) backwards }
+@keyframes plow { from { transform: translateX(-100%) } }
+/* Still plowing: the path gets there when the server does. */
+.go:disabled .path::before { animation: plow 6s cubic-bezier(.1,.7,.2,1) backwards }
+.item:disabled:not(.go) { opacity: 0.55 }
+.item.new::after {
+  content: "NEW";
+  position: relative;
+  font-size: 0.6em;
+  color: var(--yellow);
+}
+.note { font-size: 1.1em; margin-top: 0.9em; color: #ff9a92; white-space: normal; line-height: 1.25; max-width: 26em }
+.note:empty { display: none }
+
+/* The race hut's board. It takes the menu's place, so there's nothing to dim or blur. */
+.title:has(.hut[open]) :is(.menu, .options) { visibility: hidden }
+.hut {
+  position: fixed;
+  margin: auto auto auto max(4vw, env(safe-area-inset-left));
+  width: min(35em, 92vw);
+  max-width: none;
+  max-height: 84dvh;
+  padding: 0;
+  overflow: visible;
+  color: var(--asphalt);
+  background: var(--snow);
+  border: 5px solid var(--asphalt);
+}
+.hut[open] { display: flex; flex-direction: column; animation: arrive 0.26s ease-out }
+.hut::backdrop { background: none }
+/* Painted across the board's top edge, like the clock on the trail map. */
+.hut > h2, .results > h2 {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  color: var(--snow);
+  font-size: 2.6em;
+  letter-spacing: -0.02em;
+  margin: -0.55em 0 0 0.35em;
+}
+.hut > .back { position: absolute; z-index: 1; right: -14px; top: -26px }
+.hut .content {
+  min-height: 0;
+  overflow: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  outline: 0;
+  scrollbar-color: var(--asphalt) transparent;
+  scrollbar-width: thin;
+  display: grid;
+  gap: 1.3em;
+  padding: 1.1em 1.6em 1.5em;
+}
+.hut :is(p, .tip) { font-size: max(15px, 1em); font-weight: 600; line-height: 1.35; text-wrap: pretty }
+.hut h3 { font-size: max(18px, 1.3em); font-weight: 900; line-height: 1.1 }
+.hut b, .hut .row span { font-variant-numeric: tabular-nums; white-space: nowrap }
+.hut .strip { flex: 1; margin: 0.4em 4px 0.2em 3px }
+
+/* Garage: the machine, its paints and the four chute signs. What you touch is what's described. */
+.bay { display: grid; justify-items: center }
+.bay > svg { height: clamp(84px, 21vh, 10.5em) }
+.bay h3 { margin: 0.2em 0 0.75em }
+.paints { display: flex; gap: 7px; width: 100%; padding: 0 8px }
+.paint {
+  flex: 1;
+  height: max(46px, 2.9em);
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--asphalt);
+  transform: skewX(-24deg);
+  background: linear-gradient(90deg, transparent 72%, var(--accent) 72% 86%, transparent 86%) var(--paint);
+  transition: translate 0.12s var(--ease);
+}
+.paint .icon, .chutes .lock { width: 24px; height: 24px; padding: 3px; color: var(--snow); background: var(--asphalt) }
+.paint .icon { transform: skewX(24deg) }
+.paint.look { translate: 0 -6px; box-shadow: 0 6px var(--asphalt) }
+/* What's equipped stays marked while you look at something else. */
+.paint[aria-pressed=true]:not(.look) { translate: 0 -3px; box-shadow: 0 3px var(--asphalt) }
+.chutes .sign[aria-pressed=true]:not(.look) { scale: 0.9 }
+.about { text-align: center; margin-top: 0.8em; min-height: 5em }
+/* The first line says what it is, the last how to use it. */
+.about + p { text-align: center }
+:is(.about, .bay) h3 span + span:not(:empty) { margin-left: 0.5em; font-weight: 700; font-size: 0.8em }
+.chutes { display: flex; justify-content: space-evenly; padding: 6px 0 4px }
+.chutes .sign { --s: max(54px, 3.4em) }
+.chutes .sign:not(.look) { scale: 0.8 }
+.chutes .sign.look::after {
+  content: "";
+  position: absolute;
+  bottom: -17px;
+  border: 8px solid transparent;
+  border-bottom-color: var(--asphalt);
+  border-top: 0;
+}
+.chutes .lock { position: absolute; right: -9px; bottom: -7px }
+.chutes .lock .icon { width: 100%; height: 100% }
+
+.tally { display: flex; justify-content: space-between }
+.tally b { display: block; font-size: 2em; line-height: 1 }
+.tally div:last-child { text-align: right }
+.tip { display: flex; gap: 1em }
+.tip .sign { --s: max(38px, 2.4em); margin-top: 2px }
+.tip h3 { margin-bottom: 0.15em }
+.links { display: flex; justify-content: center; gap: 24px }
+.links a { color: inherit; font-weight: 800; padding: 10px }
+
+@media (max-aspect-ratio: 1.45) { .title { --x: 0.58 } }
+@media (min-aspect-ratio: 2) { .title { --y: 0 } }
+/* A phone on its side. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .title { font-size: clamp(10.5px, 3.1vh, 15px); --u: 0.9; --edge: max(26px, env(safe-area-inset-left)) }
+  .menu h1 { width: min(38vw, (100cqh - 226px) * 1.85); margin-bottom: 0.3em }
+  .slogan, .rank-up .strip { display: none }
+  .who { grid-auto-flow: column; align-items: center; gap: 0.6em; direction: rtl }
+  .who > * { direction: ltr }
+  .rank-up { margin: 0; font-size: 1.3em }
+  .options { flex-direction: column; gap: 0 }
+  .hut { width: min(480px, 62vw); max-height: 86dvh }
+  .hut .content { padding: 0.8em 1.2em 1.1em; gap: 1em }
+  .title:has(.hut[open]) .who { visibility: hidden }
 }
 @media (orientation: portrait) {
-  .title { background: linear-gradient(#0260d4,#499cff 45%,#eef7ff 72%,#c2dcff) }
-  .title::before {
-    content:"";
-    position: absolute;
-    inset: 0;
-    top: 14%;
-    height: 65%;
-    background: url(/resort.webp) 83% 0 / cover no-repeat;
-    mask-image: linear-gradient(transparent, black 12%, black 62%, transparent 97%);
+  .title {
+    font-size: clamp(14px, min(4.1vw, 1.9vh), 25px);
+    --edge: 6vw;
+    --art: max(100cqw, 66cqh * 1.7778);
+    --x: 0.83;
+    background: linear-gradient(#0260d4,#499cff 45%,#eef7ff 72%,#c2dcff);
   }
+  .art { top: calc(19% + env(safe-area-inset-top) * 0.6) }
+  .art::before { mask-image: linear-gradient(transparent, black 12%, black 72%, transparent 97%) }
   .menu {
-    left: 50%; width: min(86vw,460px); top: max(12px,env(safe-area-inset-top));
-    height: calc(100% - max(12px,env(safe-area-inset-top)) - max(22px,env(safe-area-inset-bottom)));
-    transform: translateX(-50%);
+    inset: max(12px, env(safe-area-inset-top)) 0 max(20px, env(safe-area-inset-bottom));
+    transform: none;
+    display: flex;
+    flex-direction: column;
     justify-content: space-between;
   }
-  .menu h1 { width: min(72vw,38vh); margin-top: 1vh; margin-right: 5vw }
+  .menu h1 { width: min(68vw, 34vh); max-width: none; margin: 0 }
   .slogan { display: none }
-  .controls { width: min(100%,365px) }
-  .options { right: 12px; top: max(12px,env(safe-area-inset-top)); flex-direction: column-reverse }
-  .options button { width: 42px !important; height: 42px !important; padding: 0; font-size: 0; gap: 0; border-radius: 14px }
-  .options .chip .icon { margin: 0 }
-  .title { --gap: 12px }
-  .plate { height: 49px }
-  .go { height: 60px }
-  .offline { height: 46px }
-  .chip { height: 44px }
-}
-@media (max-width: 410px) {
-  .skins { grid-template-columns: repeat(2,1fr) }
-  .sheet strong { font-size: 16px }
-  .sheet p { font-size: 14px }
-}
-@media (max-height: 610px) and (orientation:landscape) {
-  .title { --gap: 9px }
-  .menu { width: min(42vw, 360px); left: max(25%, calc(env(safe-area-inset-left) + 20vw)); top: 48% }
-  .menu h1 { width: min(100%, max(87px, (100vh - 226px) * 1.76)) }
-  .slogan { display: none }
-  .controls { width: min(100%, 290px) }
-  .plate, .offline, .chip { height: 39px; font-size: 15px; border-radius: 11px }
-  .go { height: 48px; font-size: 20px; border-radius: 12px }
-  .options { top: 10px; right: max(12px,env(safe-area-inset-right)) }
-  .options .tool { height: 39px; width: 39px }
-  .level { font-size: 11px; padding: 3px 5px }
-  .plate .tool { width: 30px; height: 32px }
-  .plate .tool .icon { width: 22px }
-  .note { position: absolute; bottom: 0; left: 103%; width: max-content }
+  .options { flex-direction: column; right: 8px }
+  .hut { margin: auto; width: min(36em, calc(100vw - 32px)); max-height: 82dvh }
+  .hut .content { padding-inline: 1.2em }
+  .title:has(.hut[open]) .who { visibility: hidden }
 }

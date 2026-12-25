@@ -82,6 +82,23 @@ strip of snow being plowed. The chute button is a ski trail sign: green circle f
 square for Balanced, black diamond for Offense. Tablets and desktops show the same
 things larger, plus the rival just ahead of you. Anything new has to replace something here.
 
+### The lobby and other menus
+
+Menus are built from the same few parts, so they read as the same place.
+
+- **Title:** the picture fills the screen and nothing sits in a card. Play online is a plowed path
+  running in from the left edge; it finishes plowing when you point at it or press it, and plows
+  slowly while connecting. The other rows are a trail sign and lettering, stepped along the
+  wordmark's slant. Pressing or focusing one plows a path under it.
+- **Your name and level** sit over the bear, where names float in play. The dice picks another name.
+- **Garage, Missions, How to play and the results** are one flat, snow-white board that takes the
+  menu's place, its title painted across the top edge. Nothing is dimmed or blurred, and nothing
+  inside is boxed.
+- **Locked paint and chutes** can be tapped to look at. They say which level unlocks them.
+
+The picture is cropped differently on every screen, so anything tied to the bear is placed on the
+picture, not on the window.
+
 ## What carries over
 
 Clearing snow upgrades the machine for this round. A round without a wipeout speeds up early
@@ -96,7 +113,7 @@ then Glacier, Wasabi, Supernova and Black Gold at levels 2, 4, 7 and 11. Paint c
 machine on your screen. Territory colors and stats stay the same for everyone.
 
 On iOS, returning to an idle lobby after playing through a round can trigger a StoreKit
-request after at least two completed rounds. Opening a sheet or starting another game cancels
+request after at least two completed rounds. Opening a board or starting another game cancels
 the two-second wait. Requests are limited to one per app version and at least 120 days apart.
 [StoreKit controls display and suppresses requests in TestFlight](https://developer.apple.com/documentation/storekit/requestreviewaction).
 

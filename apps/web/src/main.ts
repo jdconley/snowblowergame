@@ -139,7 +139,16 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
     hud.invite.blur();
   };
 
+  title.addEventListener("click", (e) => {
+    if (!(e.target instanceof Element) || !e.target.closest("button")) return;
+    sound.start();
+    sound.tick();
+  });
   addEventListener("keydown", (e) => {
+    if (!playing && (e.code === "ArrowDown" || e.code === "ArrowUp")) {
+      e.preventDefault();
+      lobby.step(e.code === "ArrowDown" ? 1 : -1);
+    }
     if (e.code === "Enter" && !playing && !play.disabled && document.activeElement === document.body && !e.repeat) join();
   });
   addEventListener("resize", () => view.resize());

@@ -102,6 +102,8 @@ final class Game {
     }
 
     func reroll() { name = .random(in: 0 ..< 1024) }
+    /// A menu press, in the hand.
+    func tick() { haptics.tick() }
 
     func strategy(_ index: Int) {
         guard phase == .title else { return }

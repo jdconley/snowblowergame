@@ -6,10 +6,8 @@ extension Color {
     static let asphalt = Color(hex: 0x0D2345)
     static let yellowSign = Color(hex: 0xFFCC36)
     static let snow = Color(hex: 0xF3FBFF)
-    static let ice = Color(hex: 0x84EAFF)
     static let rallyBlue = Color(hex: 0x1161BA)
     static let redSign = Color(hex: 0xC8202C)
-    static let greenSign = Color(hex: 0x0B6B44)
 
     init(hex: UInt32) {
         self.init(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255)
@@ -34,47 +32,11 @@ extension Font {
     static func sign(_ size: CGFloat, _ weight: CGFloat = 700) -> Font { Font(UIFont.sign(size, weight) as CTFont) }
 }
 
-extension View {
-    func panel(_ radius: CGFloat = 12) -> some View {
-        background(Color.asphalt.opacity(0.88), in: .rect(cornerRadius: radius, style: .continuous))
-            .foregroundStyle(Color.snow)
-    }
-}
-
-/// A square button on a dark tile.
-struct Tool: View {
-    var symbol: String, label: LocalizedStringKey, action: () -> Void
-    var body: some View {
-        Button(action: action) { Image(systemName: symbol).tile() }
-            .buttonStyle(Press())
-            .accessibilityLabel(label)
-    }
-}
-
-extension Image {
-    func tile() -> some View {
-        font(.system(size: 17, weight: .bold)).frame(width: 44, height: 44).panel(10)
-    }
-}
-
 struct Press: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.93 : 1)
             .animation(.snappy(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
-struct Bar: View {
-    var value: Double, fill: Color, track = Color.white.opacity(0.2)
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(track)
-                Capsule().fill(fill).frame(width: max(0, min(1, value)) * g.size.width)
-            }
-        }
-        .frame(height: 7)
     }
 }
 

@@ -1,6 +1,7 @@
 import { Coach } from "./coach";
 import { Buf, Info, type Core, type Hud } from "./core";
 import { EMOTES, EMOTE_WORDS, el, icon, put, svg } from "./dom";
+import { CHUTES } from "./lobby";
 
 const MARK = { Player: 1, Fire: 2, Zone: 3, Heading: 4, Pot: 5 } as const;
 /** The payout: this many snowballs, landing this far apart to match the notes of the zone jingle. */
@@ -31,7 +32,7 @@ function wedges(): SVGSVGElement {
 export class GameHud {
   readonly root = el("div", "game");
   readonly pad = el("div", "pad");
-  readonly cycle = el("button", "chute-switch");
+  readonly cycle = el("button", "chute-switch sign");
   readonly stick = el("div", "stick", el("i"));
   readonly dial = el("div", "dial", wedges());
   readonly sound = el("button", "tool");
@@ -183,13 +184,14 @@ export class GameHud {
     const { strategy, nextStrategy } = h.career;
     this.cycle.hidden = !h.me || h.over || !nextStrategy;
     if (this.cycle.hidden || this.cycle.dataset.mode === strategy) return;
-    const symbols = { balanced: "aim", offense: "flag", defense: "shield", manual: "steer" } as const;
+    const [shape, symbol] = CHUTES[strategy];
     const name = h.career.strategies.find(s => s.id === strategy)?.name ?? strategy;
     const next = h.career.strategies.find(s => s.id === nextStrategy)?.name;
     const changed = this.cycle.dataset.mode !== undefined;
     this.cycle.dataset.mode = strategy;
     this.cycle.ariaLabel = this.cycle.title = `${name} · Switch to ${next}`;
-    this.cycle.replaceChildren(icon(symbols[strategy]));
+    this.cycle.dataset.sign = shape;
+    this.cycle.replaceChildren(icon(symbol));
     // The sign says which, the callout says its name.
     if (changed) this.toast(name, "round");
   }
@@ -370,9 +372,9 @@ export class GameHud {
         reward.append(el("div", "row", el("b", "", `Level ${career.level}`), el("b", "", `+${r.xp} XP`)),
           strip, el("strong", "", highlights.join(" · ")));
       }
-      const exit = el("button", "", "Lobby");
+      const exit = el("button", "push", "Lobby");
       exit.onclick = () => this.leave.click();
-      this.results.replaceChildren(el("h2", "", title), reward, list, el("div", "row", el("p"), exit));
+      this.results.replaceChildren(el("h2", place === 1 ? "won" : "", title), reward, list, el("div", "row", el("p"), exit));
     }
     const p = this.results.querySelector("p");
     if (p) put(p, `Next round in ${h.left}`);

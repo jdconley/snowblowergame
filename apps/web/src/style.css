@@ -261,32 +261,38 @@ button:focus-visible {
 .goal.gold {
   --paint: var(--yellow);
 }
-/* Ski trail signs: green circle, blue square, black diamond. */
-.chute-switch {
-  position: absolute;
-  right: calc(var(--r) + 6px);
-  bottom: calc(var(--b) + 6px);
-  width: calc(50px * var(--u));
-  height: calc(50px * var(--u));
+/* Ski trail signs. The chute button in play is one too: circle Defense, square Balanced, diamond Offense. */
+.sign {
+  position: relative;
+  flex: none;
   display: grid;
   place-items: center;
+  width: var(--s, 1.42em);
+  height: var(--s, 1.42em);
   color: white;
-  touch-action: manipulation;
-  transition: transform 0.12s var(--ease);
 }
-.chute-switch::before {
+.sign::before {
   content: "";
   position: absolute;
   inset: 0;
   background: #1763c4;
-  border: calc(3px * var(--u)) solid var(--snow);
-  outline: calc(2.5px * var(--u)) solid var(--asphalt);
+  border: calc(2.7px * var(--u)) solid var(--snow);
+  outline: calc(2.3px * var(--u)) solid var(--asphalt);
 }
-.chute-switch[data-mode=defense]::before { background: #11834f; border-radius: 50% }
-.chute-switch[data-mode=offense]::before { background: #10151d; inset: 10%; transform: rotate(45deg) }
-.chute-switch[data-mode=manual]::before { background: var(--orange); border-radius: 28% }
-.chute-switch .icon { position: relative; width: 60%; height: 60%; stroke-width: 2.8 }
-.chute-switch:active { transform: scale(0.9) }
+.sign[data-sign=circle]::before { background: #11834f; border-radius: 50% }
+.sign[data-sign=diamond]::before { background: #10151d; inset: 10%; transform: rotate(45deg) }
+.sign[data-sign=patrol]::before { background: var(--orange); border-radius: 28% }
+.sign .icon { position: relative; width: 60%; height: 60%; stroke-width: 2.8 }
+button.sign { transition: transform 0.12s var(--ease) }
+button.sign:active { transform: scale(0.9) }
+
+.chute-switch {
+  --s: calc(50px * var(--u));
+  position: absolute;
+  right: calc(var(--r) + 6px);
+  bottom: calc(var(--b) + 6px);
+  touch-action: manipulation;
+}
 .game:not(.touch).aiming .chute-switch { bottom: calc(var(--b) + 122px) }
 /* Rarely needed, so one mark until it is. */
 .more, .tool {
@@ -303,12 +309,12 @@ button:focus-visible {
   right: calc(var(--r) + 116px * var(--u) + 8px);
   top: calc(var(--t) - 6px);
 }
-.more .icon {
-  width: 34px;
-  height: 34px;
-  stroke-width: 4.5;
+.more .icon, .title .tool .icon {
+  overflow: visible;
   filter: drop-shadow(1.5px 0 var(--asphalt)) drop-shadow(-1.5px 0 var(--asphalt)) drop-shadow(0 1.5px var(--asphalt)) drop-shadow(0 -1.5px var(--asphalt));
 }
+.more .icon { width: 34px; height: 34px; stroke-width: 4.5 }
+.options .icon { stroke-width: 2.8 }
 .tray {
   position: absolute;
   z-index: 2;
@@ -453,6 +459,8 @@ button:focus-visible {
   stroke-linejoin: round;
   paint-order: stroke;
 }
+/* Nowhere to point from until my machine is on screen. */
+.marks > .arrow:not([style*=transform]) { visibility: hidden }
 .arrow.gold svg { fill: var(--yellow) }
 .zone i {
   display: grid;
@@ -567,6 +575,29 @@ button:focus-visible {
 .game:has(.tray:not([hidden])) .toasts { visibility: hidden }
 .game:has(.coach:not([hidden])) .toasts { top: calc(var(--t) + 92px) }
 
+/* A short plowed strip, for the one thing to press on a board. */
+.push {
+  position: relative;
+  z-index: 0;
+  justify-self: center;
+  min-height: 46px;
+  padding: 3px 34px 0;
+  font-weight: 900;
+  font-size: 17px;
+  color: var(--asphalt);
+}
+.push::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 10px;
+  transform: skewX(-24deg);
+  border: 3px solid var(--asphalt);
+  background: linear-gradient(90deg, var(--yellow) calc(100% - 15px), var(--asphalt) 0 calc(100% - 12px), var(--snow) 0);
+}
+.push:active { scale: 0.96 }
+@media (hover: hover) { .push:hover::before { background: var(--yellow) } }
+
 /* The end of a round: a results board from the race hut. */
 li .rank { width: 13px; opacity: 0.65; text-align: right }
 li i { flex: none; width: 13px; height: 13px; margin-top: -3px; background: var(--c); border: 2px solid var(--asphalt) }
@@ -590,10 +621,10 @@ li.you i { border-color: var(--snow) }
   left: 50%;
   top: 50%;
   width: min(430px, 90vw);
-  max-height: 92vh;
-  overflow: auto;
-  touch-action: pan-y;
-  padding: 18px 18px 14px;
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  padding: 0 18px 14px;
   font-weight: 700;
   transform: translate(-50%, -46%);
   opacity: 0;
@@ -601,19 +632,13 @@ li.you i { border-color: var(--snow) }
   transition: opacity 0.2s, transform 0.3s var(--ease);
 }
 .results.on { opacity: 1; visibility: visible; transform: translate(-50%, -50%) }
-.results h2 { font-size: 34px; line-height: 1; font-weight: 900; letter-spacing: -0.02em; margin: 0 8px 10px }
+.results > h2 { font-size: 40px; font-weight: 900; margin: -0.55em 0 20px }
+.results > h2.won { color: var(--yellow) }
+.results ol { min-height: 0; overflow: auto; touch-action: pan-y }
 .results li { font-size: 17px; border-radius: 0 }
 .results li.you { color: var(--snow); background: var(--asphalt) }
 .results p { font-variant-numeric: tabular-nums }
 .results > .row { margin: 12px 0 0 8px }
-.results button {
-  color: var(--asphalt);
-  background: var(--yellow);
-  border: 3px solid var(--asphalt);
-  min-height: 44px;
-  padding: 6px 20px 3px;
-  font-weight: 900;
-}
 .reward { margin: 0 8px 12px; font-weight: 900 }
 .reward .strip { --u: 1; margin: 4px 3px 0 }
 .reward strong:not(:empty) { display: block; margin-top: 8px; font-size: 14px; font-weight: 800 }
@@ -621,8 +646,8 @@ li.you i { border-color: var(--snow) }
   from { transform: scale(0.6); opacity: 0 }
 }
 @media (max-height: 520px), (max-width: 620px) {
-  .results { padding: 14px 10px 10px }
-  .results h2 { font-size: 27px }
+  .results { padding: 0 10px 10px }
+  .results > h2 { font-size: 30px; margin-bottom: 10px }
   .results li { font-size: 15px; padding-block: 3px 1px }
 }
 @media (max-height: 520px) and (orientation: landscape) {
@@ -642,7 +667,7 @@ li.you i { border-color: var(--snow) }
   .more { right: var(--r); top: calc(var(--t) + 96px) }
   .tray { top: calc(var(--t) + 142px) }
   .rival, .toast.info, .goal span:not(:empty) { display: none }
-  .chute-switch { width: 52px; height: 52px }
+  .chute-switch { --s: 52px }
 }
 @media (max-width: 620px) {
   .toasts, .coach { top: calc(var(--t) + 150px) }
