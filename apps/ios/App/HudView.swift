@@ -43,7 +43,11 @@ struct HudView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 }
                 if hud.me != nil, let next = hud.career.nextStrategy {
-                    TrailSign(current: hud.career.strategy, next: next, size: big ? 62 : 52, action: game.cycleStrategy)
+                    Button(action: game.cycleStrategy) { TrailSign(chute: hud.career.strategy, big ? 62 : 52) }
+                        .accessibilityLabel("Chute strategy")
+                        .accessibilityValue(hud.career.strategy.capitalized)
+                        .accessibilityHint("Switch to \(next.capitalized)")
+                        .buttonStyle(Press())
                         .padding(6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 }
@@ -86,7 +90,6 @@ struct HudView: View {
         .overlay {
             ZStack {
                 if let hud = game.hud, hud.over, !hud.results.isEmpty {
-                    Color.asphalt.opacity(0.64).ignoresSafeArea()
                     Results(hud: hud, short: height == .compact, leave: game.leave)
                         .modifier(Inset(short: height == .compact))
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
@@ -199,35 +202,6 @@ private struct Goal: View {
             Strip(at: focus.progress, paint: gold ? .yellowSign : Color(hex: 0x1FC0FB), height: big ? 14 : 12)
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// How the chute picks its targets, as ski trail signs: green circle, blue square, black diamond.
-private struct TrailSign: View {
-    let current: String, next: String, size: CGFloat, action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                switch current {
-                case "offense": sign(Rectangle(), Color(hex: 0x10151D)).scaleEffect(0.8).rotationEffect(.degrees(45))
-                case "defense": sign(Circle(), Color(hex: 0x11834F))
-                default: sign(Rectangle(), Color(hex: 0x1763C4))
-                }
-                Image(systemName: current == "offense" ? "flag.fill" : current == "defense" ? "shield.fill" : "scope")
-                    .font(.system(size: size * 0.42, weight: .heavy)).foregroundStyle(.white)
-            }
-            .frame(width: size, height: size)
-        }
-        .accessibilityLabel("Chute strategy")
-        .accessibilityValue(current.capitalized)
-        .accessibilityHint("Switch to \(next.capitalized)")
-        .buttonStyle(Press())
-    }
-
-    private func sign(_ shape: some InsettableShape, _ fill: Color) -> some View {
-        shape.fill(fill).overlay { shape.strokeBorder(Color.snow, lineWidth: 3) }
-            .padding(2.5).background { shape.fill(Color.asphalt) }
     }
 }
 
@@ -374,11 +348,10 @@ private struct Callout: View {
 
 private struct Results: View {
     var hud: Hud, short: Bool, leave: () -> Void
+    private var won: Bool { hud.results.first?.you == true }
 
     var body: some View {
         VStack(alignment: .leading, spacing: short ? 5 : 12) {
-            Text(hud.results.first?.you == true ? "You won!" : "\(hud.results.first?.name ?? "") won")
-                .font(.sign(short ? 24 : 32, 900)).lineLimit(1).minimumScaleFactor(0.7)
             if let reward = hud.reward {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
@@ -395,7 +368,7 @@ private struct Results: View {
                         reward.chainXp > 0 ? "Chain +\(reward.chainXp)" : "",
                         reward.missions > 0 ? "\(reward.missions) \(reward.missions == 1 ? "mission" : "missions") done" : "",
                     ].filter { !$0.isEmpty }
-                    if !won.isEmpty { Text(won.joined(separator: "  ·  ")).font(.sign(14, 800)).lineLimit(2) }
+                    if !won.isEmpty { Text(won.joined(separator: "  ·  ")).font(.sign(14, 800)).lineLimit(short ? 2 : 3) }
                 }
             }
             Rows(rows: hud.results.map { .init(slot: $0.slot, name: $0.name, score: $0.score, bot: $0.bot, you: $0.you) },
@@ -403,17 +376,15 @@ private struct Results: View {
             HStack {
                 Text("Next round in \(hud.left)").monospacedDigit()
                 Spacer()
-                Button(action: leave) {
-                    Text("Lobby").font(.sign(17, 900)).padding(.horizontal, 20).frame(height: 44)
-                        .background(Color.yellowSign).padding(3).background(Color.asphalt)
-                }
-                .buttonStyle(Press())
+                Push(title: "Lobby", action: leave)
             }
         }
         .font(.sign(short ? 14 : 16))
         .padding(.horizontal, 12)
-        .padding(.vertical, short ? 4 : 10)
+        .padding(.top, short ? 16 : 26)
+        .padding(.bottom, short ? 2 : 8)
         .frame(maxWidth: 410)
-        .plate()
+        .board(won ? "You won!" : "\(hud.results.first?.name ?? "") won", short ? 28 : 38, won ? .yellowSign : .snow)
+        .padding(.top, 14)
     }
 }

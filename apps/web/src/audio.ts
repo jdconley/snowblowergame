@@ -102,6 +102,12 @@ export class Sound {
     });
   }
 
+  /** A menu press: a short scrape of snow, never twice quite the same. */
+  tick(): void {
+    this.thump(2200 + Math.random() * 900, 0.07, 0.3);
+    this.tone(190, 120, 0, 0.06, 0.14);
+  }
+
   /** Numbers are `Sound` in crates/client/src/hud.rs. */
   play(n: number): void {
     switch (n) {
