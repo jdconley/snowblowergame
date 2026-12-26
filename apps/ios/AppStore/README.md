@@ -28,6 +28,7 @@ win on MegaMart, the same way every time as long as the simulator has no saved c
 
 1. `record.sh <simulator> <dir> p82 82 175` and `... p61 61 135` film both rounds on an iPhone 17 or 18 Pro held sideways.
    Use `t82` and `t61` on a 13" iPad.
+   For the Garage picture, set `career` to a level 11 save (`xp` 2350, `skin` 4) in the app's own preferences file.
 2. `make.sh <dir>` cuts both previews (28.5 seconds, on the beat of the music in `music.swift`) and the screenshots.
 3. `upload.py shots APP_IPHONE_61 iphone/*.jpg`, `upload.py preview IPHONE_61 <dir>/preview-iphone.mp4 00:00:02:00`, and
    the same with `APP_IPAD_PRO_3GEN_129` and `IPAD_PRO_3GEN_129`, put them on the listing. They need `ASC_KEY_ID`,

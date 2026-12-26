@@ -11,6 +11,9 @@ sleep 1.5
 xcrun simctl launch $D $B -demo solo -seed $SEED -record $N -learned YES >/dev/null
 sleep $SECS
 kill -INT $pid; wait $pid || true
+# A busy Mac can freeze the recording. The cuts would then show the wrong moments.
+ffprobe -v error -select_streams v -show_entries packet=pts_time -of csv=p=0 $OUT/$N.mov | sort -n |
+  awk '$1>12 && $1-p>2 {print "recording froze from", p, "to", $1; bad=1} {p=$1} END {exit bad}' || { echo "film $N again"; exit 1; }
 xcrun simctl terminate $D $B
 C=$(xcrun simctl get_app_container $D $B data)/Documents
 cp $C/$N.f32 $C/$N.txt $OUT/
