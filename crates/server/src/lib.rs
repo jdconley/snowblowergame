@@ -7,6 +7,7 @@ mod guard;
 mod lobby;
 mod sockets;
 
+use snowblower_sim::bots::Difficulty;
 use worker::*;
 
 /// Carries an address between the Worker, the lobby and the arenas.
@@ -42,6 +43,10 @@ fn query(url: &Url, key: &str) -> Option<String> {
     url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty())
 }
 
+fn difficulty(url: &Url) -> Option<Difficulty> {
+    Difficulty::from_level(query(url, "b")?.parse().ok()?)
+}
+
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     match req.path().as_str() {
@@ -51,7 +56,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     }
 }
 
-/// `/ws?n=<name>&a=<arena>&r=<resume>`: finds a seat and hands the socket to its arena. `a` (an invite, or
+/// `/ws?n=<name>&a=<arena>&r=<resume>&b=<bot level>`: finds a seat and hands the socket to its arena. `a` (an invite, or
 /// the game you dropped out of) is a wish: if that arena is full or gone you get the best other one. A full
 /// one still has the seat it's holding for you.
 async fn join(req: Request, env: Env) -> Result<Response> {
@@ -65,6 +70,8 @@ async fn join(req: Request, env: Env) -> Result<Response> {
         return Response::error("Slow down", 429);
     }
     let url = req.url()?;
+    let bots = difficulty(&url);
+    let opening = u8::from(bots.is_some_and(|d| d.level() <= 2));
     let wish = query(&url, "a").filter(|a| arena_region(a).is_some());
     let name: u16 = query(&url, "n").and_then(|n| n.parse().ok()).unwrap_or(0);
     let resume = query(&url, "r").filter(|r| r.len() == 32 && r.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -87,13 +94,16 @@ async fn join(req: Request, env: Env) -> Result<Response> {
     let mut full = String::new();
     for _ in 0..3 {
         let wish = wish.as_deref().unwrap_or("");
-        let pick = format!("https://lobby/pick?region={home}&wish={wish}&back={back}&full={full}");
+        let pick = format!("https://lobby/pick?region={home}&wish={wish}&back={back}&full={full}&opening={opening}");
         let mut res = lobby.fetch_with_request(ask(&pick, false)?).await?;
         if res.status_code() == 429 {
             return turn_away();
         }
         let id = res.text().await?;
         let mut to = format!("https://arena/join?id={id}&n={name}");
+        if let Some(d) = bots {
+            to += &format!("&b={}", d.level());
+        }
         if let Some(r) = &resume {
             to += &format!("&r={r}");
         }

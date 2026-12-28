@@ -12,6 +12,7 @@ final class Net {
     var onGone: (End) -> Void = { _ in }
 
     var arena = "", resume = ""
+    var botLevel = 1
     private var name = 0
     private var socket: URLSessionWebSocketTask?
     private var work: Task<Void, Never>?
@@ -43,7 +44,7 @@ final class Net {
         var failures = 0
         while !Task.isCancelled {
             guard var url = URLComponents(string: Self.server + "/ws") else { return onGone(.lost) }
-            url.queryItems = [.init(name: "n", value: String(name))]
+            url.queryItems = [.init(name: "n", value: String(name)), .init(name: "b", value: String(botLevel))]
             if !arena.isEmpty { url.queryItems?.append(.init(name: "a", value: arena)) }
             if !resume.isEmpty { url.queryItems?.append(.init(name: "r", value: resume)) }
             guard let at = url.url else { return onGone(.lost) }

@@ -1,12 +1,15 @@
 //! An arena: a world plus the people connected to it. It decides who is in, what they're sent and when
 //! bots fill in, and knows nothing about sockets, so the game server and an offline game share it.
 
+use crate::bots::Difficulty;
 use crate::config::*;
 use crate::wire::{self, ClientMsg, Text};
 use crate::world::{Event, World};
 
 /// Machines an arena is topped up to with bots.
 pub const FILL: usize = 8;
+/// Arrivals during the opening pass can still compete for the whole round.
+pub const OPENING_SECONDS: u32 = 5;
 /// Ticks a dropped player's machine drives itself while they reconnect.
 const HOLD: u32 = 20 * TICK_HZ;
 /// Ticks without touching the controls before someone is let go.
@@ -75,6 +78,18 @@ impl Arena {
     /// `code` is what they'd come back with: whoever has it gets the machine, so online it must be a secret.
     /// Nothing comes back if the arena is full.
     pub fn connect(&mut self, id: ConnId, name: u16, resume: Option<&str>, code: String) -> Option<Vec<Out>> {
+        self.connect_at(id, name, resume, code, None)
+    }
+
+    /// Older clients and recorded demos play the original field.
+    pub fn connect_at(
+        &mut self,
+        id: ConnId,
+        name: u16,
+        resume: Option<&str>,
+        code: String,
+        difficulty: Option<Difficulty>,
+    ) -> Option<Vec<Out>> {
         // When a phone loses its signal nobody hangs up, so their old connection can still be in the seat.
         let old = resume.and_then(|r| self.conns.iter().find(|c| !r.is_empty() && c.resume == r)).map(|c| c.id);
         if let Some(old) = old {
@@ -96,7 +111,9 @@ impl Arena {
                 if self.world.count() >= MAX_PLAYERS {
                     self.world.fill(MAX_PLAYERS - 1);
                 }
-                self.world.join(name, false)?
+                let slot = self.world.join(name, false)?;
+                self.world.players[slot as usize].as_mut()?.difficulty = difficulty;
+                slot
             }
         };
         // The code used to be drawn here. Still taking the numbers keeps every seed's round as it was.
@@ -119,7 +136,40 @@ impl Arena {
         out.extend(old.map(|old| Out { to: Some(old), data: Data::Close("moved") }));
         let tick = self.world.tick;
         self.conns.push(Conn { id, slot, resume: code, inputs: Vec::new(), last: (0.0, 0), active: tick, emote_at: 0 });
+        if tick == 0 {
+            self.set_field();
+        }
         Some(out)
+    }
+
+    /// Pick once before the first steering decision. Everyone races the same bots.
+    fn set_field(&mut self) {
+        let mut sum = 0;
+        let mut count = 0;
+        for player in self.world.players.iter().flatten().filter(|p| !p.bot) {
+            sum += player.difficulty.unwrap_or(Difficulty::STANDARD).level();
+            count += 1;
+        }
+        if count > 0 {
+            let mean = (sum + count / 2) / count;
+            self.world.difficulty = Difficulty::from_level(mean).unwrap_or(Difficulty::STANDARD);
+        }
+    }
+
+    /// Only count bots ahead. Losing to a friend says little about the right bot level.
+    fn adjust(&mut self, results: &[crate::world::Result]) {
+        if self.world.players.iter().flatten().filter(|p| p.bot).count() < FILL / 2 {
+            return;
+        }
+        let mut ahead = 0;
+        for (rank, r) in results.iter().enumerate() {
+            let Some(p) = &mut self.world.players[r.slot as usize] else { continue };
+            if p.bot {
+                ahead += 1;
+            } else if p.joined <= self.world.started + OPENING_SECONDS * TICK_HZ && (rank == 0 || ahead > 0) {
+                p.difficulty = p.difficulty.map(|d| d.after(1 + ahead));
+            }
+        }
     }
 
     /// Watches without a machine.
@@ -213,12 +263,25 @@ impl Arena {
         for e in &events {
             match e {
                 Event::Round => {
+                    self.set_field();
                     let w = &self.world;
                     out.push(all(text(&Text::Round { map: w.map(), round: w.round, roster: wire::roster(w) })));
                     out.push(all(Data::Binary(wire::grid(w))));
                     self.world.clean();
                 }
                 Event::Roster => roster = true,
+                Event::Over { results, .. } => {
+                    self.adjust(results);
+                    // The standings are public. Each connection only gets its own level.
+                    for c in &self.conns {
+                        let bot_level = self.world.players[c.slot as usize]
+                            .as_ref()
+                            .and_then(|p| p.difficulty)
+                            .map(Difficulty::level);
+                        let e = Event::Over { results: results.clone(), bot_level };
+                        out.push(Out { to: Some(c.id), data: text(&Text::Event { e: &e }) });
+                    }
+                }
                 e => out.push(all(text(&Text::Event { e }))),
             }
         }
