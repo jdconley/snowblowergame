@@ -22,6 +22,7 @@ export class Net {
   private name = 0;
   /** Out of the game with the page hidden: a hidden page doesn't play, so it rejoins when it's back. */
   private away = false;
+  botLevel = 1;
   arena = "";
   resume = "";
   private readonly on: NetEvents;
@@ -60,7 +61,7 @@ export class Net {
   }
 
   private open(): void {
-    const q = new URLSearchParams({ n: String(this.name) });
+    const q = new URLSearchParams({ n: String(this.name), b: String(this.botLevel) });
     if (this.arena) q.set("a", this.arena);
     if (this.resume) q.set("r", this.resume);
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?${q}`);

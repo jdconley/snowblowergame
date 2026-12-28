@@ -319,13 +319,44 @@ fn a_touch_player_starts_facing_the_first_zone_before_steering() {
 }
 
 #[test]
+fn bot_level_survives_a_relaunch_and_old_saves_use_wins() {
+    use snowblower_sim::bots::Difficulty;
+    let mut g = Game::new(1);
+    assert_eq!(g.career.difficulty(), Difficulty::OPENING);
+    g.career.restore(br#"{"rounds":40,"wins":0}"#);
+    assert_eq!(g.career.difficulty(), Difficulty::OPENING);
+    g.career.restore(br#"{"rounds":40,"wins":7}"#);
+    assert_eq!(g.career.difficulty(), Difficulty::STANDARD);
+    g.online();
+    let mut arena = Arena::new("test", 11);
+    for o in arena.connect_at(1, 3, None, "code".into(), Some(g.career.difficulty())).unwrap() {
+        deliver(&mut g, &o.data);
+    }
+    for p in arena.world.players.iter_mut().flatten().filter(|p| p.bot) {
+        p.score = 2000.0;
+    }
+    arena.world.initial *= 12;
+    for o in arena.tick() {
+        deliver(&mut g, &o.data);
+    }
+    let hud: serde_json::Value = serde_json::from_str(&snowblower_client::hud::json(&g)).unwrap();
+    assert_eq!(hud["career"]["botLevel"], 3);
+    let mut loaded = Game::new(2);
+    loaded.career.restore(hud["career"]["save"].as_str().unwrap().as_bytes());
+    assert_eq!(loaded.career.difficulty().level(), 3);
+}
+
+#[test]
 fn only_played_results_bank_a_chain_and_replaying_results_cannot_double_pay() {
     use snowblower_sim::wire::Text;
     use snowblower_sim::world::{Event, Result, Share};
     let msg = |e| serde_json::to_string(&Text::Event { e: &e }).unwrap();
     let hud = |game: &Game| serde_json::from_str::<serde_json::Value>(&snowblower_client::hud::json(game)).unwrap();
     let mut g = Game::new(9);
-    g.text(&msg(Event::Over { results: vec![Result { slot: 1, score: 500, session: 500, streak: 1 }] }));
+    g.text(&msg(Event::Over {
+        bot_level: None,
+        results: vec![Result { slot: 1, score: 500, session: 500, streak: 1 }],
+    }));
     assert_eq!(hud(&g)["career"]["rounds"], 0);
     g.solo(12);
     g.frame(DT);
@@ -335,7 +366,8 @@ fn only_played_results_bank_a_chain_and_replaying_results_cannot_double_pay() {
     }
     assert_eq!(hud(&g)["chain"]["count"], 2);
     assert_eq!(hud(&g)["career"]["xp"], 0);
-    let over = msg(Event::Over { results: vec![Result { slot, score: 500, session: 500, streak: 1 }] });
+    let over =
+        msg(Event::Over { bot_level: None, results: vec![Result { slot, score: 500, session: 500, streak: 1 }] });
     g.text(&over);
     g.text(&over);
     let h = hud(&g);

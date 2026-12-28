@@ -130,8 +130,55 @@ fn flood(open: &[bool], seeds: &[usize]) -> Vec<u16> {
     d
 }
 
+/// One setting for the whole field. Only the decisions change, never the machines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Difficulty(u8);
+
+impl Difficulty {
+    pub const OPENING: Self = Self(1);
+    pub const STANDARD: Self = Self(5);
+
+    pub fn from_level(level: u8) -> Option<Self> {
+        (level <= Self::STANDARD.0).then_some(Self(level))
+    }
+
+    pub fn level(self) -> u8 {
+        self.0
+    }
+
+    pub fn after(self, place: usize) -> Self {
+        match place {
+            1 => Self((self.0 + 1).min(Self::STANDARD.0)),
+            2 | 3 => Self(self.0.saturating_sub(1)),
+            _ => Self(self.0.saturating_sub(2)),
+        }
+    }
+
+    fn tactics(self) -> Tactics {
+        let (delay, focus, aggression) = match self.0 {
+            0 => (24, 0.05, 0.0),
+            1 => (20, 0.15, 0.0),
+            2 => (16, 0.30, 0.1),
+            3 => (10, 0.55, 0.35),
+            4 => (5, 0.80, 0.65),
+            _ => (0, 1.0, 1.0),
+        };
+        Tactics { delay, focus, aggression }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Tactics {
+    /// Extra ticks between steering decisions.
+    delay: u32,
+    /// Chance to plan a zone run instead of sweeping nearby snow.
+    focus: f64,
+    aggression: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Brain {
+    tactics: Tactics,
     goal: Option<usize>,
     /// Tick to reconsider the goal, the heading and the chute.
     plan_at: u32,
@@ -149,7 +196,9 @@ pub struct Brain {
 pub fn think(w: &World, slot: usize, b: &mut Brain, rng: &mut Rng) -> (f64, u8) {
     let Some(p) = &w.players[slot] else { return (0.0, 2) };
     if !b.ready {
+        let difficulty = if p.bot { w.difficulty } else { Difficulty::STANDARD };
         *b = Brain {
+            tactics: difficulty.tactics(),
             ready: true,
             spite: rng.unit(),
             want: p.body.h,
@@ -182,16 +231,16 @@ pub fn think(w: &World, slot: usize, b: &mut Brain, rng: &mut Rng) -> (f64, u8) 
     }
     let done = b.goal.is_some_and(|z| w.zones[z].done);
     if done || w.tick >= b.plan_at {
-        b.goal = pick_goal(w, slot, b, rng);
+        b.goal = if b.tactics.focus < 1.0 && rng.unit() >= b.tactics.focus { None } else { pick_goal(w, slot, b, rng) };
         b.plan_at = w.tick + 60 + rng.below(60) as u32;
     }
     if w.tick >= b.steer_at {
         b.want = steer(w, slot, b, rng);
-        b.steer_at = w.tick + 3 + rng.below(3) as u32;
+        b.steer_at = w.tick + 3 + rng.below(3) as u32 + b.tactics.delay;
     }
     if w.tick >= b.aim_at {
         b.chute = aim(w, slot, b, rng);
-        b.aim_at = w.tick + 6 + rng.below(8) as u32;
+        b.aim_at = w.tick + 6 + rng.below(8) as u32 + b.tactics.delay;
     }
     (b.want, b.chute)
 }
@@ -216,7 +265,7 @@ fn pick_goal(w: &World, slot: usize, b: &Brain, rng: &mut Rng) -> Option<usize> 
         let mut v = (0.35 + 1.3 * mine + 0.7 * (1.0 - left)) * fit / (dist + 12.0) * rng.range(0.7, 1.3);
         // Bolder opponents converge on the gold zone. Others work the edges.
         if w.gold == Some(z) {
-            v *= 1.0 + b.spite;
+            v *= 1.0 + b.spite * b.tactics.focus;
         }
         if b.goal == Some(z) {
             v *= 1.6;
@@ -348,7 +397,7 @@ fn aim(w: &World, slot: usize, b: &Brain, rng: &mut Rng) -> u8 {
                 } else if b.goal == Some(z - 1) {
                     if w.cells[i] & 15 == 0 { -3.0 } else { -1.2 }
                 } else if zone.top != 0 && zone.top != slot as u8 {
-                    1.2 + b.spite
+                    (1.2 + b.spite) * b.tactics.aggression
                 } else {
                     -0.3
                 };
@@ -364,9 +413,9 @@ fn aim(w: &World, slot: usize, b: &Brain, rng: &mut Rng) -> u8 {
             let (qx, qy) = (q.body.x + q.body.h.cos() * q.body.v * t, q.body.y + q.body.h.sin() * q.body.v * t);
             if (qx - x).hypot(qy - y) < tier.splash + 2.0 {
                 if leader > 0 && q.score.round() as u32 == leader {
-                    v += 2.0 * b.spite;
+                    v += 2.0 * b.spite * b.tactics.aggression;
                 }
-                v += 0.8 + 3.0 * b.spite + if q.status == Status::Stalled { 1.5 } else { 0.0 };
+                v += (0.8 + 3.0 * b.spite + if q.status == Status::Stalled { 1.5 } else { 0.0 }) * b.tactics.aggression;
             }
         }
         if v > best.0 {

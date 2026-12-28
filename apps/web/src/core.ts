@@ -79,6 +79,7 @@ export interface Career {
   target: number;
   rounds: number;
   wins: number;
+  botLevel: number;
   best: number;
   strategy: Strategy;
   nextStrategy: Strategy | null;

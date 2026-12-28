@@ -1,5 +1,6 @@
-//! A device-local career. Only round results pay out. Nothing here feeds the simulation.
+//! A device-local career. Only round results pay out.
 use serde::{Deserialize, Serialize};
+use snowblower_sim::bots::Difficulty;
 use snowblower_sim::config::TICK_HZ;
 
 #[derive(Serialize)]
@@ -78,6 +79,7 @@ pub struct Career {
     skin: u8,
     strategy: Strategy,
     jobs: [Job; 3],
+    bot_level: Option<u8>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -140,6 +142,8 @@ pub struct Profile {
     best: u32,
     wins: u32,
     skin: u8,
+    #[serde(rename = "botLevel")]
+    bot_level: u8,
     skins: &'static [Skin],
     strategy: Strategy,
     strategies: &'static [Choice],
@@ -171,6 +175,14 @@ pub struct Reward {
 }
 
 impl Career {
+    pub fn difficulty(&self) -> Difficulty {
+        self.bot_level.and_then(Difficulty::from_level).unwrap_or(Difficulty::OPENING)
+    }
+
+    pub fn set_difficulty(&mut self, level: Difficulty) {
+        self.bot_level = Some(level.level());
+    }
+
     fn level(&self) -> Level {
         let mut progress = self.xp;
         let (mut level, mut target) = (1, 100);
@@ -231,6 +243,11 @@ impl Career {
             if let Some(index) = CHOICES.iter().position(|c| c.id == strategy) {
                 save.select(index as u32);
             }
+            // Older careers have wins but no recent form. Start one step up per win.
+            if save.bot_level.is_none() {
+                let level = save.wins.saturating_add(1).min(Difficulty::STANDARD.level().into());
+                save.bot_level = Some(level as u8);
+            }
             *self = save;
         }
     }
@@ -243,6 +260,7 @@ impl Career {
             best: self.best,
             wins: self.wins,
             skin: self.skin,
+            bot_level: self.difficulty().level(),
             skins: &SKINS,
             strategy: self.strategy,
             strategies: &CHOICES,
@@ -254,6 +272,8 @@ impl Career {
     }
 
     pub fn finish(&mut self, run: &Run, score: u32, place: usize) -> Reward {
+        // Mark even a multiplayer win as recorded by a client with adaptive bots.
+        self.bot_level.get_or_insert(Difficulty::OPENING.level());
         let old = self.level().level;
         let record = score > self.best;
         self.rounds = self.rounds.saturating_add(1);

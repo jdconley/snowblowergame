@@ -117,6 +117,39 @@ request after at least two completed rounds. Opening a board or starting another
 the two-second wait. Requests are limited to one per app version and at least 120 days apart.
 [StoreKit controls display and suppresses requests in TestFlight](https://developer.apple.com/documentation/storekit/requestreviewaction).
 
+## How the bots learn your pace
+
+In your first game, bots spend more time sweeping open snow, take longer to turn
+and aim, and pass up deliberate shots at rivals. You have time to follow the arrow
+and finish a zone. A win raises the bot level one step for the next round. Finishing
+behind one or two bots drops it one step. Three or more bots ahead drops it two.
+Losing only to people leaves it alone. Speed, upgrades, scoring and throwing rules
+stay the same. You can win every round.
+
+The device saves a bot level from 0 to 5 separately from career XP. New players
+start at 1, leaving room to ease up after an opening loss. Older saves start one
+step higher per previous win, up to the original bots at 5.
+
+Online, levels 0–2 start in a new beginner arena or one opened in the last five
+seconds. Invites and reconnects still take priority. Everyone faces the same bots.
+The arena rounds the players' average level to the nearest step before play starts
+and keeps it fixed until the next map. Results count toward bot level only for
+players there within the first five seconds and only with at least four bots in
+the field. The server receives a level with the join request and returns each
+player's own level with the results.
+
+### Design references for the opening rounds
+
+- [Epic's Fortnite matchmaking update](https://www.fortnite.com/news/fortnite-matchmaking-update-battle-royale?lang=en-US)
+  describes reducing bot encounters as players improve. Plowdown changes how the
+  bots play so a beginner can still learn in a busy arena.
+- [Valve's Left 4 Dead AI talk, slides 79–82](https://cdn.fastly.steamstatic.com/apps/valve/2009/ai_systems_of_l4d_mike_booth.pdf)
+  describes giving players breathing room after a peak in intensity. Here the change
+  happens between rounds so taking the lead never makes the bots smarter mid-game.
+- [Supergiant's Hades FAQ](https://www.supergiantgames.com/blog/hades-faq/) explains
+  how optional God Mode adds resilience after each death. Plowdown gives a struggling
+  player a gentler rematch by changing opponents' decisions.
+
 ## Checking motion on iPhone
 
 Open **How to play** and enable **Show frame rate**. The counter below the minimap
@@ -168,6 +201,27 @@ on the original build and 155 seconds in Plowdown. Across 60 updated rounds the 
 zone was captured in a median of 11 seconds. These measure bot pacing. For human tests,
 watch when a first-time player figures out how to keep their snow outside a zone, whether
 they notice gold moving, and when they choose between scoring and burying a rival.
+
+Run `cargo run --release -p snowblower-tools --bin learning -- 50` to compare the
+six settings on the same 50 starts per map and follow 150 five-round sessions.
+The driver waits four seconds and then takes an experienced bot's steering and
+chute choices every 0.8 seconds. It knows the maps and objectives.
+
+| Starting bot level | Wins in 150 starts | Top three | Rounds with a wipeout |
+| --- | ---: | ---: | ---: |
+| 0 (recovery) | 140 | 150 | 0 |
+| 1 (opening) | 124 | 147 | 2 |
+| 2 | 98 | 134 | 2 |
+| 3 | 31 | 83 | 12 |
+| 4 | 7 | 33 | 25 |
+| 5 (original) | 4 | 15 | 48 |
+
+With adaptation on, 104 of 150 sessions included a win, a loss and an immediate
+win. The driver won 166 of 213 rounds following losses. These numbers measure one
+scripted driving style. For a human playtest, offer new players five rounds without
+coaching. Record time to first zone payout, first win, whether they choose a
+rematch after losing and whether they win it. Ask what they did to earn the win
+and when the opponents started to feel difficult.
 
 ## Assets
 

@@ -97,6 +97,7 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
     lobby.busy(true);
     put(note, "");
     core.mode(Mode.Online);
+    net.botLevel = core.hud().career.botLevel;
     net.join(name, wanted);
   };
   play.onclick = join;
@@ -188,6 +189,7 @@ async function start(ui: HTMLElement, canvas: HTMLCanvasElement): Promise<void> 
         // Where to come back to if the line drops, and what an invite points at.
         net.arena = h.arena;
         net.resume = h.resume;
+        net.botLevel = h.career.botLevel;
       }
       input.manualReady = h.career.manualReady;
       hud.root.classList.toggle("touch", input.touch);

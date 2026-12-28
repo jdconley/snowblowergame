@@ -8,7 +8,7 @@ use crate::pointer::Pointer;
 use crate::pot;
 use crate::scene::Scene;
 use snowblower_sim::arena::{Arena, Data, Out};
-use snowblower_sim::bots::{self, Brain};
+use snowblower_sim::bots::{self, Brain, Difficulty};
 use snowblower_sim::config::*;
 use snowblower_sim::drive::{self, Body, Drive};
 use snowblower_sim::maps::{self, MapDef, Raster};
@@ -147,22 +147,22 @@ impl Game {
 
     /// Bots play each other: what's behind the title screen.
     pub fn watch(&mut self) {
-        self.start_local(Mode::Watch, 0);
+        self.start_local(Mode::Watch, 0, None);
     }
 
     /// You and seven bots, no network.
     pub fn solo(&mut self, name: u16) {
-        self.start_local(Mode::Solo, name);
+        self.start_local(Mode::Solo, name, Some(self.career.difficulty()));
     }
 
     /// An offline game that plays itself: the same seed is the same round, so store footage can be retaken.
     pub fn demo(&mut self, name: u16, seed: u64) {
         self.seed = seed;
-        self.start_local(Mode::Solo, name);
+        self.start_local(Mode::Solo, name, None);
         self.driver = Some((Brain::default(), Rng::new(seed)));
     }
 
-    fn start_local(&mut self, mode: Mode, name: u16) {
+    fn start_local(&mut self, mode: Mode, name: u16, difficulty: Option<Difficulty>) {
         self.seed = self.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         let mut a = Arena::new("solo", self.seed);
         self.mode = mode;
@@ -173,7 +173,7 @@ impl Game {
         let hello = if mode == Mode::Watch {
             a.spectate(1)
         } else {
-            a.connect(1, name, None, String::new()).unwrap_or_default()
+            a.connect_at(1, name, None, String::new(), difficulty).unwrap_or_default()
         };
         self.arena = Some(a);
         self.take_in(hello);
@@ -355,11 +355,14 @@ impl Game {
                 self.toast(ToastKind::Round, 0, tip.into());
                 self.sounds.push(Sound::Sun);
             }
-            Event::Over { results } => {
+            Event::Over { results, bot_level } => {
                 if me != 0
                     && self.reward.is_none()
                     && let Some(i) = results.iter().position(|r| r.slot == me)
                 {
+                    if let Some(level) = bot_level.and_then(Difficulty::from_level) {
+                        self.career.set_difficulty(level);
+                    }
                     self.reward = Some(self.career.finish(&self.run, results[i].score, i + 1));
                 }
                 self.results = results;

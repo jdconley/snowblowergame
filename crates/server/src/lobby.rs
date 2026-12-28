@@ -5,6 +5,7 @@ use crate::sockets::Homes;
 use crate::{ADDRESS, query};
 use futures_util::future::{Either, join_all, select};
 use serde::{Deserialize, Serialize};
+use snowblower_sim::arena::OPENING_SECONDS;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::pin::pin;
@@ -24,6 +25,9 @@ const PATIENCE: Duration = Duration::from_secs(1);
 struct Seats {
     people: u32,
     seen: f64,
+    /// Only a newly opened beginner arena can seat another beginner from the start.
+    #[serde(default)]
+    opening_until: Option<f64>,
     /// Sockets by address. Never stored: a lobby that has restarted or been asleep asks again.
     #[serde(skip)]
     homes: Homes,
@@ -39,6 +43,7 @@ struct Seats {
 #[derive(Default)]
 struct Ask {
     region: String,
+    opening: bool,
     /// The arena they'd like.
     wish: Option<String>,
     /// They were in it, so it may be holding their seat.
@@ -62,7 +67,8 @@ impl Board {
         if people == 0 {
             self.0.remove(&id);
         } else {
-            self.0.insert(id, Seats { people, seen: now, homes, asked: true, told: true });
+            let opening_until = self.0.get(&id).and_then(|s| s.opening_until);
+            self.0.insert(id, Seats { people, seen: now, opening_until, homes, asked: true, told: true });
         }
     }
 
@@ -118,10 +124,21 @@ impl Board {
         let back = ask.back && ask.full.is_none();
         let wish = ask.wish.clone().filter(|w| self.0.get(w).is_some_and(|s| back || s.people < FULL));
         let held = back && wish.is_some();
-        let best = || self.0.iter().filter(|(_, s)| s.people < COMFY).max_by_key(|(_, s)| s.people);
+        // A late start at zero points makes a first win unlikely even against gentle bots.
+        // Invitations and reconnects still take precedence.
+        let best = || {
+            self.0
+                .iter()
+                .filter(|(_, s)| s.people < COMFY && (!ask.opening || s.opening_until.is_some_and(|t| now < t)))
+                .max_by_key(|(_, s)| s.people)
+        };
         let id =
             wish.or_else(|| best().map(|(id, _)| id.clone())).unwrap_or_else(|| format!("{}-{}", ask.region, code()));
-        let seats = self.0.entry(id.clone()).or_insert_with(|| Seats { asked: true, ..Seats::default() });
+        let seats = self.0.entry(id.clone()).or_insert_with(|| Seats {
+            asked: true,
+            opening_until: ask.opening.then_some(now + OPENING_SECONDS as f64 * 1000.0),
+            ..Seats::default()
+        });
         seats.people += !held as u32;
         seats.seen = now;
         if let Some(home) = &ask.home {
@@ -164,6 +181,7 @@ impl DurableObject for Lobby {
             let ask = Ask {
                 region: query(&url, "region").unwrap_or_default(),
                 wish: query(&url, "wish"),
+                opening: query(&url, "opening").as_deref() == Some("1"),
                 back: query(&url, "back").as_deref() == Some("1"),
                 full: query(&url, "full"),
                 home: req.headers().get(ADDRESS)?,
@@ -238,6 +256,20 @@ mod tests {
             n.set(n.get() + 1);
             format!("{:04}", n.get())
         }
+    }
+
+    #[test]
+    fn beginners_get_a_fresh_start_unless_they_follow_a_link() {
+        let (mut b, code) = (Board::default(), codes());
+        let old = b.pick(&ask("a"), 0.0, &code).unwrap();
+        let new = Ask { opening: true, ..ask("b") };
+        let first = b.pick(&new, 100.0, &code).unwrap();
+        assert_ne!(first, old);
+        b.report(first.clone(), 1, Homes::new(), 4000.0);
+        assert_eq!(b.pick(&new, 4500.0, &code), Some(first.clone()));
+        assert_ne!(b.pick(&new, 5200.0, &code), Some(first));
+        let invite = Ask { wish: Some(old.clone()), ..new };
+        assert_eq!(b.pick(&invite, 5500.0, &code), Some(old));
     }
 
     #[test]
