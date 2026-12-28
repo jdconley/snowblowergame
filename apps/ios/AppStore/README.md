@@ -30,6 +30,8 @@ win on MegaMart, the same way every time as long as the simulator has no saved c
    Use `t82` and `t61` on a 13" iPad.
    For the Garage picture, set `career` to a level 11 save (`xp` 2350, `skin` 4) in the app's own preferences file.
 2. `make.sh <dir>` cuts both previews (28.5 seconds, on the beat of the music in `music.swift`) and the screenshots.
+   For a vertical video to post on TikTok, Reels or Shorts, also film `v82 82 175` and `v61 61 105` with the iPhone held
+   upright and save its title screen as `title-tall.png`. It comes out as `social.mp4`, 1080 × 1920.
 3. `upload.py shots APP_IPHONE_61 iphone/*.jpg`, `upload.py preview IPHONE_61 <dir>/preview-iphone.mp4 00:00:02:00`, and
    the same with `APP_IPAD_PRO_3GEN_129` and `IPAD_PRO_3GEN_129`, put them on the listing. They need `ASC_KEY_ID`,
    `ASC_ISSUER_ID` and `ASC_KEY_PATH`. For a later version, change the localization ID at the top.
