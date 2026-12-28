@@ -100,7 +100,7 @@ nonisolated struct Hud: Decodable, Sendable {
                 ? "Drag anywhere to steer. Drag a second finger to aim and lift it to resume auto aim."
                 : "Drag anywhere to steer. Your chute aims for you."
         }
-        var xp: Int, level: Int, progress: Int, target: Int, rounds: Int, wins: Int, best: Int, skin: Int
+        var xp: Int, level: Int, progress: Int, target: Int, rounds: Int, wins: Int, best: Int, skin: Int, botLevel: Int
         var skins: [Skin], missions: [Mission], save: String
     }
     struct Chain: Decodable, Sendable { var count: Int, left: Int }

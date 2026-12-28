@@ -145,3 +145,82 @@ fn legacy_rules_disable_bonus_objectives() {
     let old = serde_json::from_value::<Rules>(json).unwrap();
     assert!(!old.gold_rush);
 }
+
+fn finish(a: &mut Arena) -> Vec<Out> {
+    // Cross the melt threshold on the next step without changing the standings.
+    a.world.initial = a.world.remaining * 12;
+    a.tick()
+}
+
+fn next_map(a: &mut Arena) {
+    for _ in 0..COUNTDOWN * TICK_HZ {
+        a.tick();
+    }
+}
+
+#[test]
+fn wins_raise_the_next_field_and_a_loss_leaves_room_to_recover() {
+    use snowblower_sim::bots::Difficulty;
+    let mut a = Arena::new("t", 41);
+    a.connect_at(1, 1, None, code(1), Some(Difficulty::OPENING)).unwrap();
+    for (place, before, after) in [(1, 1, 2), (1, 2, 3), (3, 3, 2), (8, 2, 0), (8, 0, 0), (1, 0, 1)] {
+        let mut ahead = place - 1;
+        for p in a.world.players.iter_mut().flatten() {
+            p.score = if !p.bot {
+                500.0
+            } else if ahead > 0 {
+                ahead -= 1;
+                1000.0
+            } else {
+                0.0
+            };
+        }
+        let out = finish(&mut a);
+        assert_eq!(a.world.difficulty.level(), before);
+        assert_eq!(result_level(&out, 1), after);
+        next_map(&mut a);
+        assert_eq!(a.world.difficulty.level(), after);
+    }
+    assert_eq!(Difficulty::STANDARD.after(1), Difficulty::STANDARD);
+    assert!(Difficulty::from_level(6).is_none());
+}
+
+fn result_level(out: &[Out], id: ConnId) -> u8 {
+    out.iter()
+        .find_map(|o| {
+            let Data::Text(t) = &o.data else { return None };
+            let msg: serde_json::Value = serde_json::from_str(t).unwrap();
+            let level = msg["e"]["bot_level"].as_u64()?;
+            assert!(o.to.is_some());
+            (o.to == Some(id)).then_some(level as u8)
+        })
+        .unwrap()
+}
+
+#[test]
+fn people_share_the_field_but_only_bots_count_against_each_of_them() {
+    use snowblower_sim::bots::Difficulty;
+    let mut a = Arena::new("t", 42);
+    a.connect_at(1, 1, None, code(1), Some(Difficulty::OPENING)).unwrap();
+    a.tick();
+    a.connect_at(2, 2, None, code(2), Some(Difficulty::STANDARD)).unwrap();
+    assert_eq!(a.world.difficulty, Difficulty::OPENING);
+    for p in a.world.players.iter_mut().flatten().filter(|p| !p.bot) {
+        p.score = if p.name == 1 { 2000.0 } else { 1000.0 };
+    }
+    let out = finish(&mut a);
+    assert_eq!(result_level(&out, 1), 2);
+    assert_eq!(result_level(&out, 2), 5);
+    next_map(&mut a);
+    assert_eq!(a.world.difficulty.level(), 4);
+    for _ in 0..=OPENING_SECONDS * TICK_HZ {
+        a.tick();
+    }
+    a.connect_at(3, 3, None, code(3), Some(Difficulty::STANDARD)).unwrap();
+    for p in a.world.players.iter_mut().flatten().filter(|p| p.bot) {
+        p.score = 1000.0;
+    }
+    let out = finish(&mut a);
+    assert_eq!(result_level(&out, 3), 5, "a late start shouldn't count");
+    assert_eq!(result_level(&out, 2), 3);
+}

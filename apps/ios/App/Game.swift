@@ -281,6 +281,7 @@ final class Game {
         if h.career.save != career?.save {
             if playing, let career, h.career.rounds > career.rounds, steered { finishedSession = true }
             career = h.career
+            net.botLevel = h.career.botLevel
             if UserDefaults.standard.string(forKey: "career") != h.career.save {
                 UserDefaults.standard.set(h.career.save, forKey: "career")
             }

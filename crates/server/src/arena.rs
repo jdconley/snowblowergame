@@ -67,7 +67,8 @@ impl DurableObject for Arena {
             let pass = live.sockets.next_pass();
             let seed = (js_sys::Math::random() * 9e15) as u64;
             let game = live.game.get_or_insert_with(|| Game::new(&id, seed));
-            let Some(hello) = game.connect(pass.id, name, resume.as_deref(), secret()) else {
+            let Some(hello) = game.connect_at(pass.id, name, resume.as_deref(), secret(), crate::difficulty(&url))
+            else {
                 return Response::error("Full", 409);
             };
             self.state.accept_web_socket(&pair.server);

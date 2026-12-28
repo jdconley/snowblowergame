@@ -22,6 +22,8 @@ pub enum Status {
 pub struct Player {
     pub name: u16,
     pub bot: bool,
+    pub(crate) joined: u32,
+    pub(crate) difficulty: Option<bots::Difficulty>,
     pub body: Body,
     /// Heading the player wants, radians.
     pub want: f64,
@@ -113,14 +115,39 @@ pub struct Result {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "k", rename_all = "camelCase")]
 pub enum Event {
-    Found { zone: u8, slot: u8 },
-    Done { zone: u8, slot: u8, finisher: u8, shares: Vec<Share> },
-    Stall { slot: u8, by: u8 },
-    Wipe { slot: u8, by: u8 },
-    Tier { slot: u8, tier: u8 },
-    Emote { slot: u8, e: u8 },
+    Found {
+        zone: u8,
+        slot: u8,
+    },
+    Done {
+        zone: u8,
+        slot: u8,
+        finisher: u8,
+        shares: Vec<Share>,
+    },
+    Stall {
+        slot: u8,
+        by: u8,
+    },
+    Wipe {
+        slot: u8,
+        by: u8,
+    },
+    Tier {
+        slot: u8,
+        tier: u8,
+    },
+    Emote {
+        slot: u8,
+        e: u8,
+    },
     Sun,
-    Over { results: Vec<Result> },
+    Over {
+        results: Vec<Result>,
+        /// The arena fills this in separately for each recipient.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot_level: Option<u8>,
+    },
     Round,
     Roster,
 }
@@ -138,6 +165,7 @@ pub struct World {
     pub map: usize,
     pub raster: Raster,
     pub nav: Nav,
+    pub difficulty: bots::Difficulty,
     /// Depth in the low nibble; in the high nibble whose patch a clear cell is, or who threw the snow
     /// on a covered one (0: it fell there).
     pub cells: Vec<u8>,
@@ -177,6 +205,7 @@ impl World {
             map,
             raster,
             nav,
+            difficulty: bots::Difficulty::STANDARD,
             cells: vec![0; CELLS],
             fresh: vec![0; CELLS],
             cover: vec![Cover::default(); CELLS],
@@ -306,6 +335,8 @@ impl World {
         self.players[slot] = Some(Player {
             name,
             bot,
+            joined: self.tick,
+            difficulty: None,
             body: Body::default(),
             want: 0.0,
             chute: 4,
@@ -883,7 +914,7 @@ impl World {
             });
         }
         results.sort_by_key(|r| std::cmp::Reverse(r.score));
-        self.events.push(Event::Over { results });
+        self.events.push(Event::Over { results, bot_level: None });
     }
 }
 
